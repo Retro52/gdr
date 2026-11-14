@@ -38,7 +38,7 @@
   "task_render_pipeline": {
     "shaders": [
       "meshlets_submit.task",
-      "meshlets.mesh",
+      "meshlets_task.mesh",
       "gpass_mesh.frag"
     ],
     "options": {
@@ -55,7 +55,7 @@
   "task_render_ds_pipeline": {
     "shaders": [
       "meshlets_submit_ds.task",
-      "meshlets.mesh",
+      "meshlets_task.mesh",
       "gpass_mesh_masked.frag"
     ],
     "options": {
@@ -72,7 +72,7 @@
   "task_render_late_pipeline": {
     "shaders": [
       "meshlets_submit_late.task",
-      "meshlets.mesh",
+      "meshlets_task.mesh",
       "gpass_mesh.frag"
     ],
     "options": {
@@ -89,7 +89,39 @@
   "task_render_ds_late_pipeline": {
     "shaders": [
       "meshlets_submit_ds_late.task",
-      "meshlets.mesh",
+      "meshlets_task.mesh",
+      "gpass_mesh_masked.frag"
+    ],
+    "options": {
+      "color_formats": [
+        "r32g32ui"
+      ],
+      "depth_format": "d32sf",
+      "dynstate_cull_mode": true
+    },
+    "capabilities": [
+      "mesh_ext"
+    ]
+  },
+  "mesh_render_pipeline": {
+    "shaders": [
+      "meshlets_comp.mesh",
+      "gpass_mesh.frag"
+    ],
+    "options": {
+      "color_formats": [
+        "r32g32ui"
+      ],
+      "depth_format": "d32sf",
+      "dynstate_cull_mode": true
+    },
+    "capabilities": [
+      "mesh_ext"
+    ]
+  },
+  "mesh_render_ds_pipeline": {
+    "shaders": [
+      "meshlets_comp.mesh",
       "gpass_mesh_masked.frag"
     ],
     "options": {
@@ -144,24 +176,44 @@
       "hizb_spd.comp"
     ]
   },
-  "mesh_to_indexed_pipeline": {
+  "indexed_task_emu_pipeline": {
     "shaders": [
-      "mesh_to_indexed_cmd.comp"
+      "indexed_task_emu.comp"
     ]
   },
-  "mesh_to_indexed_late_pipeline": {
+  "indexed_task_emu_late_pipeline": {
     "shaders": [
-      "mesh_to_indexed_cmd_late.comp"
+      "indexed_task_emu_late.comp"
     ]
   },
-  "mesh_to_indexed_ds_pipeline": {
+  "indexed_task_emu_ds_pipeline": {
     "shaders": [
-      "mesh_to_indexed_cmd_ds.comp"
+      "indexed_task_emu_ds.comp"
     ]
   },
-  "mesh_to_indexed_ds_late_pipeline": {
+  "indexed_task_emu_ds_late_pipeline": {
     "shaders": [
-      "mesh_to_indexed_cmd_ds_late.comp"
+      "indexed_task_emu_ds_late.comp"
+    ]
+  },
+  "mesh_task_emu_pipeline": {
+    "shaders": [
+      "mesh_task_emu.comp"
+    ]
+  },
+  "mesh_task_emu_late_pipeline": {
+    "shaders": [
+      "mesh_task_emu_late.comp"
+    ]
+  },
+  "mesh_task_emu_ds_pipeline": {
+    "shaders": [
+      "mesh_task_emu_ds.comp"
+    ]
+  },
+  "mesh_task_emu_ds_late_pipeline": {
+    "shaders": [
+      "mesh_task_emu_ds_late.comp"
     ]
   },
   "mesh_resolve_pipeline": {

@@ -1,7 +1,6 @@
 #include "include/shaders/types.hlsl.h"
 
-StructuredBuffer<uint>    draw_commands_count:   register(t0);
-RWStructuredBuffer<uint3> draw_commands_threads: register(u1);
+RWStructuredBuffer<uint4> draw_counts: register(u0);
 
 [shader("compute")]
 [numthreads(32, 1, 1)]
@@ -13,6 +12,6 @@ void main(uint3 global_id: SV_DispatchThreadID)
         return;
     }
 
-    uint mat_class_count = draw_commands_count[idx];
-    draw_commands_threads[idx] = uint3(min(mat_class_count, kMaxTaskDispatchDimension), (mat_class_count + kMaxTaskDispatchDimension - 1) / kMaxTaskDispatchDimension, 1);
+    uint count = draw_counts[idx].w;
+    draw_counts[idx].xyz = uint3(min(count, kMaxTaskDispatchDimension), (count + kMaxTaskDispatchDimension - 1) / kMaxTaskDispatchDimension, 1);
 }

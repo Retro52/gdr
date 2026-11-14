@@ -102,8 +102,14 @@ namespace shader_types
     struct DrawMeshletsTask
     {
         uint instance_id;
-        uint base_vertex;
-        uint meshlet_ids[kMaxVerticesPerMeshlet];
+        uint base_meshlet;
+        uint2 meshlets_bitmask;
+    };
+
+    struct DrawMeshletCommand
+    {
+        uint meshlet_id;
+        uint instance_id;
     };
 
     struct MeshLod

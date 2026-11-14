@@ -353,7 +353,7 @@ static rhi::instance_desc get_instance_desc(const app::argv_handler& args)
 static window create_app_window()
 {
     return window {
-        "GDR", {.position = {50, 50}, .fullscreen = false}
+        "GDR", {.position = {50, 50}, .fullscreen = true}
     };
 }
 
@@ -615,6 +615,7 @@ int app::instance::run()
 
     bool fsr_aa_reset             = false;
     bool freeze_cull_data         = false;
+    bool enable_manual_submit     = false;
     bool enable_meshlets_pipeline = mesh_shading_supported;
 
     u32 tracy_meshlets_current_section    = 0;
@@ -826,15 +827,19 @@ int app::instance::run()
                     };
                 mv_pref_frame_view_proj = camera_proj * camera_view;
 
-                gpass.draw(
-                    buffer,
-                    resources,
-                    scene_data.counters,
-                    pass_geometry::draw_params {
-                        .view       = freeze_cull_data ? debug_camera_view : camera_view,
-                        .projection = camera_proj_jittered,
-                        .flags = enable_meshlets_pipeline ? gpass_flags::pre_hizb_mesh : gpass_flags::pre_hizb_indexed,
-                    });
+                gpass_flags_bits gpass_flags_first_pass =
+                    enable_meshlets_pipeline ? gpass_flags::pre_hizb_mesh : gpass_flags::pre_hizb_indexed;
+                gpass_flags_first_pass = enable_manual_submit ? gpass_flags_first_pass | gpass_flags::mesh_manual_submit
+                                                              : gpass_flags_first_pass;
+
+                gpass.draw(buffer,
+                           resources,
+                           scene_data.counters,
+                           pass_geometry::draw_params {
+                               .view       = freeze_cull_data ? debug_camera_view : camera_view,
+                               .projection = camera_proj_jittered,
+                               .flags      = gpass_flags_first_pass,
+                           });
 
                 if (freeze_cull_data)
                 {
@@ -844,11 +849,15 @@ int app::instance::run()
                                pass_geometry::draw_params {
                                    .view       = camera_view,
                                    .projection = camera_proj_jittered,
-                                   .flags      = (enable_meshlets_pipeline ? gpass_flags::pre_hizb_mesh
-                                                                           : gpass_flags::pre_hizb_indexed)
-                                          & ~gpass_flags::build_hizb,
+                                   .flags      = gpass_flags_first_pass & ~gpass_flags::build_hizb,
                                });
                 }
+
+                gpass_flags_bits gpass_flags_second_pass =
+                    enable_meshlets_pipeline ? gpass_flags::post_hizb_mesh : gpass_flags::post_hizb_indexed;
+                gpass_flags_second_pass = enable_manual_submit
+                                            ? gpass_flags_second_pass | gpass_flags::mesh_manual_submit
+                                            : gpass_flags_second_pass;
 
                 gpass.draw(buffer,
                            resources,
@@ -856,8 +865,7 @@ int app::instance::run()
                            pass_geometry::draw_params {
                                .view       = camera_view,
                                .projection = camera_proj_jittered,
-                               .flags      = enable_meshlets_pipeline ? gpass_flags::post_hizb_mesh
-                                                                      : gpass_flags::post_hizb_indexed,
+                               .flags      = gpass_flags_second_pass,
                            });
 
                 pass_light_resolve::draw_params light_params {
@@ -964,6 +972,7 @@ int app::instance::run()
                             utils::format_counter_number(scene_data.counters.max_onscreen_meshlets).c_str());
 
                 ImGui::BeginDisabled(!mesh_shading_supported);
+                ImGui::Checkbox("Mesh manual submit", &enable_manual_submit);
                 if (ImGui::Checkbox("Enable mesh pipeline", &enable_meshlets_pipeline))
                 {
                     tracy_meshlets_on_section_change();

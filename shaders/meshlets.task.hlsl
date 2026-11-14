@@ -3,7 +3,6 @@
 #include "include/shaders/types.hlsl.h"
 #include "include/shaders/bindings/draw.hlsl"
 
-groupshared uint meshlets_count;
 groupshared DrawMeshletsTask meshlet_task;
 
 [shader("amplification")]
@@ -13,16 +12,17 @@ void main(uint3 group_id: SV_GroupID, uint3 local_id: SV_GroupThreadID)
     uint count = 0;
     uint group_idx = group_id.y * kMaxTaskDispatchDimension + group_id.x;
 
-    if (group_idx < draw_mesh_count[pc.count_offset])
+    if (group_idx < draw_task_count[pc.count_offset].w)
     {
         uint cmd_idx = group_idx + pc.cmd_offset;
-        uint instance_id       = draw_mesh_cmds[cmd_idx].instance_id;
-        uint meshlets_in_task  = draw_mesh_cmds[cmd_idx].meshlet_count & 0x7FFFFFFFu;
-        uint meshlet_id        = draw_mesh_cmds[cmd_idx].meshlet_offset + local_id.x;
-        uint visibility_bit    = draw_mesh_cmds[cmd_idx].visibility_offset + local_id.x;
+        uint instance_id       = draw_task_cmds[cmd_idx].instance_id;
+        uint base_meshlet      = draw_task_cmds[cmd_idx].meshlet_offset;
+        uint meshlets_in_task  = draw_task_cmds[cmd_idx].meshlet_count & 0x7FFFFFFFu;
+        uint visibility_bit    = draw_task_cmds[cmd_idx].visibility_offset + local_id.x;
+        uint meshlet_id        = base_meshlet + local_id.x;
 
         meshlet_task.instance_id = instance_id;
-        meshlet_task.base_vertex = meshes_data[mesh_instances[instance_id].mesh_data_index].base_vertex;
+        meshlet_task.base_meshlet = base_meshlet;
 
         float4 cone;
         float4 sphere;
@@ -40,8 +40,9 @@ void main(uint3 group_id: SV_GroupID, uint3 local_id: SV_GroupThreadID)
         visible = DBG_GET_BIT1(frame_cull[0].flags, kMeshletConeCullBit) == 0
                   || is_cone_aligned(sphere.xyz, sphere.w, cone.xyz, cone.w);
 #endif
-        visible = DBG_GET_BIT1(frame_cull[0].flags, kMeshletFrustumCullBit) == 0
-                  || is_within_frustum(sphere.xyz, sphere.w, frame_cull[0].frustum);
+        visible = visible &&
+                  (DBG_GET_BIT1(frame_cull[0].flags, kMeshletFrustumCullBit) == 0
+                   || is_within_frustum(sphere.xyz, sphere.w, frame_cull[0].frustum));
 
         float4 extents;
         const bool is_valid_proj = project_sphere(sphere.xyz, sphere.w, frame_cull[0].frustum[4], frame_cull[0].p00, frame_cull[0].p11, extents);
@@ -56,7 +57,7 @@ void main(uint3 group_id: SV_GroupID, uint3 local_id: SV_GroupThreadID)
         bool emit = visible && local_id.x < meshlets_in_task;
 
 #ifdef FOR_LATE_OCCLUSION_TEST
-        bool drawn_in_early = was_visible_last_frame && visible && GET_BIT(draw_mesh_cmds[cmd_idx].meshlet_count, 31) == 1;
+        bool drawn_in_early = was_visible_last_frame && visible && GET_BIT(draw_task_cmds[cmd_idx].meshlet_count, 31) == 1;
         if (visible && DBG_GET_BIT1(frame_cull[0].flags, kMeshletOcclusionCullBit) == 1 && is_valid_proj)
         {
             visible = !is_hizb_occluded(
@@ -75,29 +76,26 @@ void main(uint3 group_id: SV_GroupID, uint3 local_id: SV_GroupThreadID)
         emit = emit && (was_visible_last_frame || DBG_GET_BIT1(frame_cull[0].flags, kMeshletOcclusionCullBit) == 0);
 #endif
 
-        uint slot  = 0;
-        // That yields a bit better performance on some GPUs,
-        // and also serves a workaround for an AMD-specific default shader compiler synchronization bug
         if (WaveGetLaneCount() == kTaskWorkGroups)
         {
-            slot  = WavePrefixCountBits(emit);
-            count = WaveActiveCountBits(emit);
+            const uint2 mask = WaveActiveBallot(emit).xy;
+            count = countbits(mask.x) + countbits(mask.y);
+
+            if (WaveIsFirstLane())
+                meshlet_task.meshlets_bitmask = mask;
         }
         else
         {
             if (local_id.x == 0)
-                meshlets_count = 0;
+                meshlet_task.meshlets_bitmask = uint2(0, 0);
             GroupMemoryBarrierWithGroupSync();
 
             if (emit)
-                InterlockedAdd(meshlets_count, 1, slot);
+                InterlockedOr(meshlet_task.meshlets_bitmask[local_id.x >> 5], 1u << (local_id.x & 31));
             GroupMemoryBarrierWithGroupSync();
 
-            count = meshlets_count;
+            count = countbits(meshlet_task.meshlets_bitmask.x) + countbits(meshlet_task.meshlets_bitmask.y);
         }
-
-        if (emit)
-            meshlet_task.meshlet_ids[slot] = meshlet_id;
 
 #ifdef FOR_LATE_OCCLUSION_TEST
         if (local_id.x < meshlets_in_task)

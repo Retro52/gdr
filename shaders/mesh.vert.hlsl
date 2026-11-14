@@ -30,7 +30,7 @@ Output main(Input input)
 #ifdef EMULATE_DRAW_ID
     uint cid = input.base_instance;
 #else
-    uint cid = input.draw_id;
+    uint cid = pc.cmd_offset * kTaskWorkGroups + input.draw_id;
 #endif
 
     // unlike gl_VertexIndex, SV_VertexID doesn't include the base vertex (Vulkan matches it with -fvk-support-nonzero-base-vertex)

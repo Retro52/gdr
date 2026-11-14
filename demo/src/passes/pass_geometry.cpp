@@ -1,13 +1,36 @@
 #include <passes/pass_geometry.hpp>
 #include <passes/scoped_label.hpp>
 #include <tracy/Tracy.hpp>
-#include <utils.hpp>
 
 #include <shaders/bindings/draw.hlsl>
 #include <shaders/constants.hlsl.h>
 
+namespace
+{
+    constexpr rhi::barrier_scope kComputeWrite {
+        .stages = rhi::barrier_stage::compute_shader,
+        .access = rhi::barrier_access::storage_write,
+    };
+
+    constexpr rhi::barrier_scope kComputeReadWrite {
+        .stages = rhi::barrier_stage::compute_shader,
+        .access = rhi::barrier_access::storage_read | rhi::barrier_access::storage_write,
+    };
+
+    void gpass_barrier(const rhi::impl& rhi, const rhi::command_buffer cmd, const rhi::barrier_scope& before,
+                       const rhi::barrier_scope& after)
+    {
+        const rhi::global_barrier barrier {.before = before, .after = after};
+        rhi.cmd_barriers(cmd,
+                         {
+                             .globals = {&barrier, 1}
+        });
+    }
+}
+
 static const rhi::pipeline& gpass_get_render_pipeline(const app::pso_data& pipelines, const u32 material_class,
-                                                      const bool occlusion_cull, const bool enable_meshlets)
+                                                      const bool occlusion_cull, const bool enable_meshlets,
+                                                      const bool manual_submit)
 {
     ZoneScoped;
     app::pso_id id {};
@@ -15,8 +38,12 @@ static const rhi::pipeline& gpass_get_render_pipeline(const app::pso_data& pipel
     {
     case shader_constants::kMatClassMasked :
     case shader_constants::kMatClassTranslucent :
-
     {
+        if (enable_meshlets && manual_submit)
+        {
+            id = app::pso_id::mesh_render_ds_pipeline;
+            break;
+        }
         id = enable_meshlets
                ? (occlusion_cull ? app::pso_id::task_render_ds_late_pipeline : app::pso_id::task_render_ds_pipeline)
                : app::pso_id::indexed_render_ds_pipeline;
@@ -25,9 +52,52 @@ static const rhi::pipeline& gpass_get_render_pipeline(const app::pso_data& pipel
     default :
     case shader_constants::kMatClassOpaque :
     {
+        if (enable_meshlets && manual_submit)
+        {
+            id = app::pso_id::mesh_render_pipeline;
+            break;
+        }
+
         id = enable_meshlets
                ? (occlusion_cull ? app::pso_id::task_render_late_pipeline : app::pso_id::task_render_pipeline)
                : app::pso_id::indexed_render_pipeline;
+        break;
+    }
+    }
+
+    return pipelines[id];
+}
+
+static const rhi::pipeline& gpass_get_task_emu_pipeline(const app::pso_data& pipelines, const u32 material_class,
+                                                        const bool occlusion_cull, const bool mesh_pipeline)
+{
+    ZoneScoped;
+    app::pso_id id {};
+    switch (material_class)
+    {
+    case shader_constants::kMatClassMasked :
+    case shader_constants::kMatClassTranslucent :
+    {
+        if (mesh_pipeline)
+        {
+            id = occlusion_cull ? app::pso_id::mesh_task_emu_ds_late_pipeline : app::pso_id::mesh_task_emu_ds_pipeline;
+            break;
+        }
+
+        id =
+            occlusion_cull ? app::pso_id::indexed_task_emu_ds_late_pipeline : app::pso_id::indexed_task_emu_ds_pipeline;
+        break;
+    }
+    default :
+    case shader_constants::kMatClassOpaque :
+    {
+        if (mesh_pipeline)
+        {
+            id = occlusion_cull ? app::pso_id::mesh_task_emu_late_pipeline : app::pso_id::mesh_task_emu_pipeline;
+            break;
+        }
+
+        id = occlusion_cull ? app::pso_id::indexed_task_emu_late_pipeline : app::pso_id::indexed_task_emu_pipeline;
         break;
     }
     }
@@ -44,28 +114,20 @@ app::pass_geometry::pass_geometry(const rhi::impl& impl, const app::pso_data& pi
     ZoneScoped;
     create_resources(render_res);
 
-    mesh_draw_count = *m_rhi.create_buffer(
+    task_count_buffer = *m_rhi.create_buffer(
         m_ctx,
         {
-            .size        = sizeof(u32[shader_constants::kMatClassCount]),
+            .size        = sizeof(uvec4) * shader_constants::kMatClassCount,
             .usage_flags = rhi::buffer_usage::indirect | rhi::buffer_usage::copy_dst | rhi::buffer_usage::shader_rw,
-            .dbg_name    = "mesh_draw_count",
+            .dbg_name    = "task_count_buffer",
         });
 
-    indexed_count_buffer = *m_rhi.create_buffer(
+    emu_count_buffer = *m_rhi.create_buffer(
         m_ctx,
         {
-            .size        = sizeof(u32[2]),
+            .size        = sizeof(uvec4) * shader_constants::kMatClassCount,
             .usage_flags = rhi::buffer_usage::indirect | rhi::buffer_usage::copy_dst | rhi::buffer_usage::shader_rw,
-            .dbg_name    = "indexed_count_buffer",
-        });
-
-    mesh_dispatch_count = *m_rhi.create_buffer(
-        m_ctx,
-        {
-            .size        = sizeof(u32[shader_constants::kMatClassCount * 3]),
-            .usage_flags = rhi::buffer_usage::indirect | rhi::buffer_usage::copy_dst | rhi::buffer_usage::shader_rw,
-            .dbg_name    = "mesh_dispatch_count",
+            .dbg_name    = "emu_count_buffer",
         });
 
     m_spd_counter = *m_rhi.create_buffer(m_ctx,
@@ -91,27 +153,23 @@ app::pass_geometry::pass_geometry(const rhi::impl& impl, const app::pso_data& pi
             .dbg_name    = "meshlets_visibility",
         });
 
+    const u64 max_task_commands = counters.buckets_offset.back() + counters.buckets.back();
+
     mesh_draw_commands = *m_rhi.create_buffer(
         m_ctx,
         {
-            .size = (counters.buckets_offset.back() + counters.buckets.back())
-                  * sizeof(shader_types::DrawTaskCommandIndirect),
+            .size        = max_task_commands * sizeof(shader_types::DrawTaskCommandIndirect),
             .usage_flags = rhi::buffer_usage::copy_dst | rhi::buffer_usage::indirect | rhi::buffer_usage::shader_rw,
             .dbg_name    = "mesh_draw_commands",
         });
 
-    u32 biggest_bucket = 0;
-    for (auto& entry : counters.buckets)
-    {
-        biggest_bucket = core::max(biggest_bucket, entry);
-    }
-
-    indexed_draw_commands = *m_rhi.create_buffer(
+    emu_draw_commands = *m_rhi.create_buffer(
         m_ctx,
         {
-            .size = biggest_bucket * sizeof(shader_types::DrawIndexedIndirect) * shader_constants::kTaskWorkGroups,
+            .size = max_task_commands * shader_constants::kTaskWorkGroups
+                  * core::max(sizeof(shader_types::DrawMeshletCommand), sizeof(shader_types::DrawIndexedIndirect)),
             .usage_flags = rhi::buffer_usage::copy_dst | rhi::buffer_usage::indirect | rhi::buffer_usage::shader_rw,
-            .dbg_name    = "indexed_draw_commands",
+            .dbg_name    = "emu_draw_commands",
         });
 }
 
@@ -122,13 +180,13 @@ void app::pass_geometry::shutdown()
 
     m_rhi.destroy_buffer(m_ctx, m_spd_counter);
 
-    m_rhi.destroy_buffer(m_ctx, mesh_draw_count);
     m_rhi.destroy_buffer(m_ctx, mesh_visibility);
+    m_rhi.destroy_buffer(m_ctx, task_count_buffer);
     m_rhi.destroy_buffer(m_ctx, mesh_draw_commands);
-    m_rhi.destroy_buffer(m_ctx, mesh_dispatch_count);
     m_rhi.destroy_buffer(m_ctx, meshlets_visibility);
-    m_rhi.destroy_buffer(m_ctx, indexed_count_buffer);
-    m_rhi.destroy_buffer(m_ctx, indexed_draw_commands);
+
+    m_rhi.destroy_buffer(m_ctx, emu_count_buffer);
+    m_rhi.destroy_buffer(m_ctx, emu_draw_commands);
 }
 
 void app::pass_geometry::draw(const rhi::command_buffer cmd, const common_resources& res,
@@ -140,6 +198,13 @@ void app::pass_geometry::draw(const rhi::command_buffer cmd, const common_resour
     const bool occlusion_cull_pass = params.flags & app::gpass_flags::hizb_cull;
     const bool use_mesh_shaders    = params.flags & app::gpass_flags::use_mesh_shaders;
 
+    const bool mesh_manual_submit = use_mesh_shaders && (params.flags & app::gpass_flags::mesh_manual_submit);
+    const bool use_task_emu       = !use_mesh_shaders || mesh_manual_submit;
+
+    const rhi::barrier_stage_bits geometry_stage = !use_mesh_shaders  ? rhi::barrier_stage::vertex_shader
+                                                 : mesh_manual_submit ? rhi::barrier_stage::mesh_shader
+                                                                      : rhi::barrier_stage::task_shader;
+
     if (params.flags & app::gpass_flags::any_cull)
     {
         if (params.flags & app::gpass_flags::cull)
@@ -147,19 +212,22 @@ void app::pass_geometry::draw(const rhi::command_buffer cmd, const common_resour
             on_pre_draw(cmd);
         }
 
-        cull_scene(cmd, res, counters, occlusion_cull_pass);
-        patch_task_count(cmd);
+        cull_scene(cmd,
+                   res,
+                   counters,
+                   occlusion_cull_pass,
+                   use_task_emu ? rhi::barrier_stage::compute_shader : rhi::barrier_stage::task_shader);
     }
 
-    for (const auto m_class : {shader_constants::kMatClassOpaque, shader_constants::kMatClassMasked})
+    if (use_task_emu)
     {
-        if (!use_mesh_shaders)
-        {
-            build_indexed_draw_commands(cmd, res, counters, m_class, occlusion_cull_pass);
-        }
+        run_task_emu(cmd, res, counters, use_mesh_shaders, occlusion_cull_pass);
+    }
 
+    for (const u32 m_class : kDrawnMatClasses)
+    {
         const auto& render_pipeline =
-            gpass_get_render_pipeline(m_pipelines, m_class, occlusion_cull_pass, use_mesh_shaders);
+            gpass_get_render_pipeline(m_pipelines, m_class, occlusion_cull_pass, use_mesh_shaders, mesh_manual_submit);
         const auto push_constants = shader_types::DrawPushConstants {
             params.projection * params.view, counters.buckets_offset[m_class], m_class};
 
@@ -168,8 +236,22 @@ void app::pass_geometry::draw(const rhi::command_buffer cmd, const common_resour
         m_rhi.cmd_set_cull_mode(
             cmd, m_class == shader_constants::kMatClassOpaque ? rhi::cull_mode::back : rhi::cull_mode::none);
 
-        draw_scene(cmd, res, render_pipeline, counters, m_class, use_mesh_shaders);
+        draw_scene(cmd, res, render_pipeline, counters, m_class, use_mesh_shaders, mesh_manual_submit);
     }
+
+    const rhi::barrier_stage_bits next_pass_stages =
+        rhi::barrier_stage::copy
+        | (use_task_emu ? rhi::barrier_stage::task_shader | rhi::barrier_stage::compute_shader
+                        : rhi::barrier_stage::compute_shader);
+
+    gpass_barrier(m_rhi,
+                  cmd,
+                  {.stages = rhi::barrier_stage::indirect | rhi::barrier_stage::compute_shader | geometry_stage,
+                   .access = rhi::barrier_access::indirect_read | rhi::barrier_access::storage_read
+                           | rhi::barrier_access::storage_write},
+                  {.stages = next_pass_stages,
+                   .access = rhi::barrier_access::copy_write | rhi::barrier_access::storage_read
+                           | rhi::barrier_access::storage_write});
 
     if (params.flags & app::gpass_flags::build_hizb)
     {
@@ -246,7 +328,6 @@ void app::pass_geometry::on_pre_draw(const rhi::command_buffer cmd) const
     };
 
     m_rhi.cmd_barriers(cmd, {.images = std::span {clear_barriers}});
-    app::zero_buffer(m_rhi, cmd, indexed_count_buffer);
 }
 
 void app::pass_geometry::build_hzb(const rhi::command_buffer cmd) const
@@ -316,75 +397,36 @@ void app::pass_geometry::build_hzb(const rhi::command_buffer cmd) const
     m_rhi.cmd_barriers(cmd, done_barriers);
 }
 
-void app::pass_geometry::patch_task_count(const rhi::command_buffer cmd) const
+void app::pass_geometry::patch_dispatch_count(const rhi::command_buffer cmd, const rhi::buffer count_buffer) const
 {
     ZoneScoped;
-    SCOPED_GPU_PASS(m_rhi, cmd, m_ctx, "Patch task dispatch count");
+    SCOPED_GPU_PASS(m_rhi, cmd, m_ctx, "Patch dispatch count");
 
     const rhi::pipeline& patch_pass = m_pipelines[pso_id::task_count_patch_pipeline];
 
     const rhi::binding bindings[] = {
-        mesh_draw_count,
-        mesh_dispatch_count,
+        count_buffer,
     };
 
     m_rhi.cmd_bind_pso(cmd, patch_pass);
     m_rhi.cmd_push_bindings(cmd, patch_pass, bindings);
     m_rhi.cmd_dispatch(cmd, patch_pass, uvec3(1));
-
-    rhi::global_barrier barrier {
-        .before = {.stages = rhi::barrier_stage::compute_shader, .access = rhi::barrier_access::storage_write},
-        .after  = {
-                   .stages =
-                rhi::barrier_stage::compute_shader | rhi::barrier_stage::indirect | rhi::barrier_stage::all_graphics,
-                   .access = rhi::barrier_access::indirect_read | rhi::barrier_access::storage_read,
-                   }
-    };
-
-    const rhi::barrier_batch barriers {
-        .globals = {&barrier, 1}
-    };
-    m_rhi.cmd_barriers(cmd, barriers);
 }
 
 void app::pass_geometry::cull_scene(const rhi::command_buffer cmd, const common_resources& res,
-                                    const loader::scene_counters& counters, const bool occlusion_cull) const
+                                    const loader::scene_counters& counters, const bool occlusion_cull,
+                                    const rhi::barrier_stage_bits consumer_stage) const
 {
     ZoneScoped;
     SCOPED_GPU_PASS(m_rhi, cmd, m_ctx, "Cull scene");
 
-    u32 update_data[shader_constants::kMatClassCount];
-    core::cx_fill(&update_data[0], update_data + COUNT_OF(update_data), 0);
-
-    constexpr auto update_range = u64vec2(0, sizeof(update_data));
-
-    rhi::global_barrier pre_barrier {
-        .before = {.stages = rhi::barrier_stage::copy, .access = rhi::barrier_access::copy_write},
-        .after  = {.stages = rhi::barrier_stage::copy, .access = rhi::barrier_access::copy_write}
-    };
-    const rhi::barrier_batch pre_barriers {
-        .globals = {&pre_barrier, 1}
-    };
-
-    m_rhi.cmd_barriers(cmd, pre_barriers);
-    m_rhi.cmd_update_buffer(cmd, mesh_draw_count, update_range, update_data);
-
-    rhi::global_barrier update_barrier {
-        .before = {.stages = rhi::barrier_stage::copy,           .access = rhi::barrier_access::copy_write},
-        .after  = {.stages = rhi::barrier_stage::compute_shader,
-                   .access = rhi::barrier_access::storage_read | rhi::barrier_access::storage_write       }
-    };
-    const rhi::barrier_batch update_barriers {
-        .globals = {&update_barrier, 1}
-    };
-
-    m_rhi.cmd_barriers(cmd, update_barriers);
+    app::zero_buffer(m_rhi, cmd, task_count_buffer);
 
     descriptor_bindings bindings;
     bindings.bind_next(res.primitives);
     bindings.bind_next(res.instances);
     bindings.bind_next(res.materials);
-    bindings.bind_next(mesh_draw_count);
+    bindings.bind_next(task_count_buffer);
     bindings.bind_next(mesh_visibility);
     bindings.bind_next(res.frame_cull_data_buffer().buffer);
     bindings.bind_next(mesh_draw_commands);
@@ -399,24 +441,20 @@ void app::pass_geometry::cull_scene(const rhi::command_buffer cmd, const common_
 
     m_rhi.cmd_dispatch(cmd, cull_pass, {static_cast<u32>(counters.instances), 1, 1});
 
-    rhi::global_barrier barrier {
-        .before = {.stages = rhi::barrier_stage::compute_shader, .access = rhi::barrier_access::storage_write},
-        .after  = {
-                   .stages =
-                rhi::barrier_stage::compute_shader | rhi::barrier_stage::indirect | rhi::barrier_stage::all_graphics,
-                   .access = rhi::barrier_access::indirect_read | rhi::barrier_access::storage_read,
-                   }
-    };
+    gpass_barrier(m_rhi, cmd, kComputeWrite, kComputeReadWrite);
+    patch_dispatch_count(cmd, task_count_buffer);
 
-    const rhi::barrier_batch barriers {
-        .globals = {&barrier, 1}
-    };
-    m_rhi.cmd_barriers(cmd, barriers);
+    gpass_barrier(m_rhi,
+                  cmd,
+                  kComputeWrite,
+                  {.stages = rhi::barrier_stage::indirect | consumer_stage,
+                   .access = rhi::barrier_access::indirect_read | rhi::barrier_access::storage_read});
 }
 
 void app::pass_geometry::draw_scene(const rhi::command_buffer cmd, const common_resources& res,
                                     const rhi::pipeline& pipeline, const loader::scene_counters& counters,
-                                    const u32 material_class, const bool mesh_pipeline) const
+                                    const u32 material_class, const bool mesh_pipeline,
+                                    const bool mesh_manual_submit) const
 {
     ZoneScoped;
     SCOPED_GPU_PASS(m_rhi, cmd, m_ctx, "Draw scene");
@@ -464,114 +502,96 @@ void app::pass_geometry::draw_scene(const rhi::command_buffer cmd, const common_
     bindings.bind_at(res.instances, shader_bindings::draw::kInstanceBinding);
     bindings.bind_at(rhi::binding(res.bindless_sampler), shader_bindings::draw::kTextureBinding);
 
-    bindings.bind_at(mesh_draw_commands, shader_bindings::draw::kDrawBinding, mesh_pipeline);
-    bindings.bind_at(mesh_draw_count, shader_bindings::draw::kCountBinding, mesh_pipeline);
-    bindings.bind_at(meshlets_visibility, shader_bindings::draw::kVisibilityBinding, mesh_pipeline);
-    bindings.bind_at(rhi::binding(hizb.image, hizb.sampler), shader_bindings::draw::kHiZBinding, mesh_pipeline);
-    bindings.bind_at(res.frame_cull_data_buffer().buffer, shader_bindings::draw::kCullBinding, mesh_pipeline);
+    const bool task_pipeline = mesh_pipeline && !mesh_manual_submit;
+    bindings.bind_at(mesh_draw_commands, shader_bindings::draw::kDrawBinding, task_pipeline);
+    bindings.bind_at(task_count_buffer, shader_bindings::draw::kCountBinding, task_pipeline);
+    bindings.bind_at(res.frame_cull_data_buffer().buffer, shader_bindings::draw::kCullBinding, task_pipeline);
+    bindings.bind_at(meshlets_visibility, shader_bindings::draw::kVisibilityBinding, task_pipeline);
+    bindings.bind_at(rhi::binding(hizb.image, hizb.sampler), shader_bindings::draw::kHiZBinding, task_pipeline);
+    bindings.bind_at(emu_draw_commands, shader_bindings::draw::kDrawBinding, !task_pipeline);
+    bindings.bind_at(emu_count_buffer, shader_bindings::draw::kCountBinding, mesh_manual_submit);
 
-    bindings.bind_at(indexed_draw_commands, shader_bindings::draw::kDrawBinding, !mesh_pipeline);
-
-    if (mesh_pipeline)
+    m_rhi.cmd_push_bindings(cmd, pipeline, bindings.get());
+    if (!mesh_pipeline)
     {
-        m_rhi.cmd_push_bindings(cmd, pipeline, bindings.get());
-        m_rhi.cmd_draw_mesh_indirect(cmd, mesh_dispatch_count, material_class * 3 * sizeof(u32), 1, 0);
+        const u32 max_commands    = counters.buckets[material_class] * shader_constants::kTaskWorkGroups;
+        const u64 commands_offset = static_cast<u64>(counters.buckets_offset[material_class])
+                                  * shader_constants::kTaskWorkGroups * sizeof(shader_types::DrawIndexedIndirect);
+
+        m_rhi.cmd_bind_index(cmd, res.index);
+#if defined(__APPLE__)
+        m_rhi.cmd_draw_indexed_indirect(
+            cmd, emu_draw_commands, commands_offset, max_commands, sizeof(shader_types::DrawIndexedIndirect));
+#else
+        m_rhi.cmd_draw_indexed_indirect_count(cmd,
+                                              emu_draw_commands,
+                                              commands_offset,
+                                              emu_count_buffer,
+                                              material_class * sizeof(uvec4) + sizeof(uvec3),
+                                              max_commands,
+                                              sizeof(shader_types::DrawIndexedIndirect));
+#endif
     }
     else
     {
-        m_rhi.cmd_push_bindings(cmd, pipeline, bindings.get());
-        m_rhi.cmd_bind_index(cmd, res.index);
-#if defined(__APPLE__)
-        m_rhi.cmd_draw_indexed_indirect(cmd,
-                                        indexed_draw_commands,
-                                        0,
-                                        counters.buckets[material_class] * shader_constants::kTaskWorkGroups,
-                                        sizeof(shader_types::DrawIndexedIndirect));
-#else
-        m_rhi.cmd_draw_indexed_indirect_count(cmd,
-                                              indexed_draw_commands,
-                                              0,
-                                              indexed_count_buffer,
-                                              sizeof(u32),
-                                              counters.buckets[material_class] * shader_constants::kTaskWorkGroups,
-                                              sizeof(shader_types::DrawIndexedIndirect));
-#endif
+        m_rhi.cmd_draw_mesh_indirect(
+            cmd, task_pipeline ? task_count_buffer : emu_count_buffer, material_class * sizeof(uvec4), 1, 0);
     }
 
     m_rhi.cmd_clear_draw_state(cmd);
 }
 
-void app::pass_geometry::build_indexed_draw_commands(const rhi::command_buffer cmd, const common_resources& res,
-                                                     const loader::scene_counters& counters, const u32 material_class,
-                                                     const bool enable_occlusion_cull) const
+void app::pass_geometry::run_task_emu(const rhi::command_buffer cmd, const common_resources& res,
+                                      const loader::scene_counters& counters, const bool mesh_pipeline,
+                                      const bool enable_occlusion_cull) const
 {
     ZoneScoped;
-    SCOPED_GPU_PASS(m_rhi, cmd, m_ctx, "Build indexed draw commands");
+    SCOPED_GPU_PASS(
+        m_rhi, cmd, m_ctx, mesh_pipeline ? "Task shader emulation for mesh" : "Task shader emulation for indexed");
 
 #if defined(__APPLE__)
-    app::zero_buffer(m_rhi, cmd, indexed_draw_commands);
+    app::zero_buffer(m_rhi, cmd, emu_draw_commands);
 #endif
-    app::zero_buffer(m_rhi, cmd, indexed_count_buffer, sizeof(u32));
+    app::zero_buffer(m_rhi, cmd, emu_count_buffer);
 
     descriptor_bindings bindings;
     bindings.bind_next(res.meshlets);
-    bindings.bind_next(res.meshlets_payload);
-    bindings.bind_next(res.primitives);
     bindings.bind_next(res.instances);
     bindings.bind_next(mesh_draw_commands);
-    bindings.bind_next(mesh_draw_count);
+    bindings.bind_next(task_count_buffer);
     bindings.bind_next(res.frame_cull_data_buffer().buffer);
-    bindings.bind_next(res.index);
-    bindings.bind_next(indexed_draw_commands);
-    bindings.bind_next(indexed_count_buffer);
+    bindings.bind_next(emu_count_buffer);
+    bindings.bind_next(emu_draw_commands);
     bindings.bind_next(meshlets_visibility);
     bindings.bind_next(rhi::binding(this->hizb.image, this->hizb.sampler), enable_occlusion_cull);
 
-    pso_id id;
-    switch (material_class)
+    for (const u32 m_class : kDrawnMatClasses)
     {
-    case shader_constants::kMatClassMasked :
-    case shader_constants::kMatClassTranslucent :
-        id = (enable_occlusion_cull ? pso_id::mesh_to_indexed_ds_late_pipeline : pso_id::mesh_to_indexed_ds_pipeline);
-        break;
-    default :
-    case shader_constants::kMatClassOpaque :
-        id = (enable_occlusion_cull ? pso_id::mesh_to_indexed_late_pipeline : pso_id::mesh_to_indexed_pipeline);
-        break;
+        const rhi::pipeline& emu_pass =
+            gpass_get_task_emu_pipeline(m_pipelines, m_class, enable_occlusion_cull, mesh_pipeline);
+
+        const struct push_constants
+        {
+            u32 cmd_offset;
+            u32 count_offset;
+        } pc {.cmd_offset = counters.buckets_offset[m_class], .count_offset = m_class};
+
+        m_rhi.cmd_bind_pso(cmd, emu_pass);
+        m_rhi.cmd_push_constants(cmd, emu_pass, &pc, sizeof(pc), 0);
+        m_rhi.cmd_push_bindings(cmd, emu_pass, bindings.get());
+        m_rhi.cmd_dispatch_indirect(cmd, task_count_buffer, m_class * sizeof(uvec4));
     }
 
-    const rhi::pipeline& fill_pass = m_pipelines[id];
-
-    const struct push_constants
+    if (mesh_pipeline)
     {
-        u32 cmd_offset;
-        u32 count_offset;
-    } pc(counters.buckets_offset[material_class], material_class);
+        gpass_barrier(m_rhi, cmd, kComputeWrite, kComputeReadWrite);
+        patch_dispatch_count(cmd, emu_count_buffer);
+    }
 
-    m_rhi.cmd_bind_pso(cmd, fill_pass);
-    m_rhi.cmd_push_constants(cmd, fill_pass, &pc, sizeof(pc), 0);
-
-    m_rhi.cmd_push_bindings(cmd, fill_pass, bindings.get());
-    m_rhi.cmd_dispatch_indirect(cmd, mesh_dispatch_count, material_class * 3 * sizeof(u32));
-
-    constexpr rhi::global_barrier barrier {
-        .before =
-            {
-                     .stages = rhi::barrier_stage::compute_shader,
-                     .access = rhi::barrier_access::storage_write,
-                     },
-        .after =
-            {
-                     .stages = rhi::barrier_stage::compute_shader | rhi::barrier_stage::indirect
-                        | rhi::barrier_stage::all_graphics,
-                     .access = rhi::barrier_access::indirect_read | rhi::barrier_access::storage_read
-                        | rhi::barrier_access::index_read,
-                     },
-    };
-
-    const rhi::barrier_batch barriers {
-        .globals = {&barrier, 1}
-    };
-
-    m_rhi.cmd_barriers(cmd, barriers);
+    gpass_barrier(m_rhi,
+                  cmd,
+                  kComputeWrite,
+                  {.stages = rhi::barrier_stage::indirect
+                           | (mesh_pipeline ? rhi::barrier_stage::mesh_shader : rhi::barrier_stage::vertex_shader),
+                   .access = rhi::barrier_access::indirect_read | rhi::barrier_access::storage_read});
 }

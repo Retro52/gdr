@@ -31,13 +31,21 @@ namespace app
         task_render_ds_pipeline      = "task_render_ds_pipeline"_crc32,
         task_render_ds_late_pipeline = "task_render_ds_late_pipeline"_crc32,
 
+        mesh_render_pipeline    = "mesh_render_pipeline"_crc32,
+        mesh_render_ds_pipeline = "mesh_render_ds_pipeline"_crc32,
+
         indexed_render_pipeline    = "indexed_render_pipeline"_crc32,
         indexed_render_ds_pipeline = "indexed_render_ds_pipeline"_crc32,
 
-        mesh_to_indexed_pipeline         = "mesh_to_indexed_pipeline"_crc32,
-        mesh_to_indexed_late_pipeline    = "mesh_to_indexed_late_pipeline"_crc32,
-        mesh_to_indexed_ds_pipeline      = "mesh_to_indexed_ds_pipeline"_crc32,
-        mesh_to_indexed_ds_late_pipeline = "mesh_to_indexed_ds_late_pipeline"_crc32,
+        indexed_task_emu_pipeline         = "indexed_task_emu_pipeline"_crc32,
+        indexed_task_emu_late_pipeline    = "indexed_task_emu_late_pipeline"_crc32,
+        indexed_task_emu_ds_pipeline      = "indexed_task_emu_ds_pipeline"_crc32,
+        indexed_task_emu_ds_late_pipeline = "indexed_task_emu_ds_late_pipeline"_crc32,
+
+        mesh_task_emu_pipeline         = "mesh_task_emu_pipeline"_crc32,
+        mesh_task_emu_late_pipeline    = "mesh_task_emu_late_pipeline"_crc32,
+        mesh_task_emu_ds_pipeline      = "mesh_task_emu_ds_pipeline"_crc32,
+        mesh_task_emu_ds_late_pipeline = "mesh_task_emu_ds_late_pipeline"_crc32,
 
         build_hizb_pipeline        = "build_hizb_pipeline"_crc32,
         equirect_unpack_pipeline   = "equirect_unpack_pipeline"_crc32,

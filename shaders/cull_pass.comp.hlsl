@@ -7,7 +7,7 @@
 StructuredBuffer<MeshData>     meshes_data:         register(t0);
 StructuredBuffer<MeshInstance> mesh_instances:      register(t1);
 StructuredBuffer<MeshMaterial> mesh_materials:      register(t2);
-RWStructuredBuffer<uint>       draw_commands_count: register(u3);
+RWStructuredBuffer<uint4>      draw_commands_count: register(u3);
 
 #ifdef FOR_LATE_OCCLUSION_TEST
 RWStructuredBuffer<uint> mesh_visibility_buffer: register(u4);
@@ -111,7 +111,7 @@ void main(uint3 global_id: SV_DispatchThreadID)
         uint task_count = (selected_lod.meshlets_count + kTaskWorkGroups - 1) / kTaskWorkGroups;
 
         uint dci;
-        InterlockedAdd(draw_commands_count[material_class], task_count, dci);
+        InterlockedAdd(draw_commands_count[material_class].w, task_count, dci);
         dci += pc.offset_table[material_class];
 
         for (uint i = task_count; i > 0; i--)

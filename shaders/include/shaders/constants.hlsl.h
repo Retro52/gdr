@@ -26,7 +26,7 @@ namespace shader_constants
     static const uint kEnvPrefilterMips = 5;
 
     static const uint kMaxVerticesPerMeshlet     = 64;
-    static const uint kMaxTrianglesPerMeshlet    = 84;
+    static const uint kMaxTrianglesPerMeshlet    = 64;
     static const uint kMeshletIndexMaxSizeInBits = 7;
     static const uint kMeshletIndexMask          = 127;
     static const uint kMaxIndicesPerMeshlet      = kMaxTrianglesPerMeshlet * 3;
