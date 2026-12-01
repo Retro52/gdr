@@ -15,6 +15,7 @@ namespace app
         hizb_cull        = 1 << 1,
         build_hizb       = 1 << 2,
         use_mesh_shaders = 1 << 3,
+        depth_sort       = 1 << 4,  // Bin masked draws front-to-back; only honored by the early (cull) pass
 
         any_cull = hizb_cull | cull,
 
@@ -50,6 +51,10 @@ namespace app
         rhi::buffer mesh_draw_commands    = rhi::null_buffer;
         rhi::buffer indexed_draw_commands = rhi::null_buffer;
 
+        rhi::buffer depth_bin_sizes      = rhi::null_buffer;  // Per-bin masked command count, prefix-summed in place
+        rhi::buffer depth_bin_offsets    = rhi::null_buffer;  // Per-bin write cursor for the scatter pass
+        rhi::buffer sorted_draw_commands = rhi::null_buffer;  // Masked bucket commands, front-to-back, packed from 0
+
         constexpr static u32 kMaxMeshlets  = ~static_cast<u32>(0) >> 10;
         constexpr static u32 kMaxInstances = kMaxMeshlets >> 2;
 
@@ -75,13 +80,17 @@ namespace app
         void patch_task_count(rhi::command_buffer cmd) const;
 
         void cull_scene(rhi::command_buffer cmd, const common_resources& res, const loader::scene_counters& counters,
-                        bool occlusion_cull) const;
+                        bool occlusion_cull, bool depth_sort) const;
+
+        void sort_draw_commands(rhi::command_buffer cmd, const common_resources& res,
+                                const loader::scene_counters& counters) const;
 
         void draw_scene(rhi::command_buffer cmd, const common_resources& res, const rhi::pipeline& pipeline,
-                        const loader::scene_counters& counters, u32 material_class, bool mesh_pipeline) const;
+                        const rhi::buffer& draw_commands, const loader::scene_counters& counters, u32 material_class,
+                        bool mesh_pipeline) const;
 
         void build_indexed_draw_commands(rhi::command_buffer cmd, const common_resources& res,
-                                         const loader::scene_counters& counters, u32 material_class,
+                                         const rhi::buffer& draw_commands, u32 cmd_offset, u32 material_class,
                                          bool enable_occlusion_cull) const;
 
     private:

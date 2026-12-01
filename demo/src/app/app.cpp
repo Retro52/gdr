@@ -631,6 +631,7 @@ int app::instance::run()
     bool fsr_aa_reset             = false;
     bool freeze_cull_data         = false;
     bool enable_meshlets_pipeline = mesh_shading_supported;
+    bool enable_depth_sort        = m_args.read_numeric("--depth_sort") != 0;
 
     u32 tracy_meshlets_current_section    = 0;
     auto tracy_meshlets_on_section_change = [&]
@@ -841,15 +842,19 @@ int app::instance::run()
                     };
                 mv_pref_frame_view_proj = camera_proj * camera_view;
 
-                gpass.draw(
-                    buffer,
-                    resources,
-                    scene_data.counters,
-                    pass_geometry::draw_params {
-                        .view       = freeze_cull_data ? debug_camera_view : camera_view,
-                        .projection = camera_proj_jittered,
-                        .flags = enable_meshlets_pipeline ? gpass_flags::pre_hizb_mesh : gpass_flags::pre_hizb_indexed,
-                    });
+                // Only the pre-HiZB passes sort, the late pass draws its (few) disoccluded masked objects unsorted
+                const gpass_flags_bits pre_hizb_flags =
+                    (enable_meshlets_pipeline ? gpass_flags::pre_hizb_mesh : gpass_flags::pre_hizb_indexed)
+                    | (enable_depth_sort ? gpass_flags::depth_sort : gpass_flags::none);
+
+                gpass.draw(buffer,
+                           resources,
+                           scene_data.counters,
+                           pass_geometry::draw_params {
+                               .view       = freeze_cull_data ? debug_camera_view : camera_view,
+                               .projection = camera_proj_jittered,
+                               .flags      = pre_hizb_flags,
+                           });
 
                 if (freeze_cull_data)
                 {
@@ -859,9 +864,7 @@ int app::instance::run()
                                pass_geometry::draw_params {
                                    .view       = camera_view,
                                    .projection = camera_proj_jittered,
-                                   .flags      = (enable_meshlets_pipeline ? gpass_flags::pre_hizb_mesh
-                                                                           : gpass_flags::pre_hizb_indexed)
-                                          & ~gpass_flags::build_hizb,
+                                   .flags      = pre_hizb_flags & ~gpass_flags::build_hizb,
                                });
                 }
 
@@ -984,6 +987,8 @@ int app::instance::run()
                     tracy_meshlets_on_section_change();
                 }
                 ImGui::EndDisabled();
+
+                ImGui::Checkbox("Depth sort masked draws", &enable_depth_sort);
 
                 ImGuiWidgets::EnumDrag("AA mode", aa_mode);
                 ImGuiWidgets::EnumDrag("Debug view", draw_debug_mode);

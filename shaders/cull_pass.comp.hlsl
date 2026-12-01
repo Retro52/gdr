@@ -21,11 +21,14 @@ RWStructuredBuffer<DrawTaskCommandIndirect> draw_indirect_cmds: register(u6);
 #ifdef FOR_LATE_OCCLUSION_TEST
 [[vk::combinedImageSampler]] Texture2D    depth_pyramid:         register(t7);
 [[vk::combinedImageSampler]] SamplerState depth_pyramid_sampler: register(s7);
+#else
+RWStructuredBuffer<uint> depth_bin_sizes : register(u7);
 #endif
 
 struct PushConstants
 {
     uint3 offset_table;
+    uint depth_bins_count;
 };
 
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc: register(b0);
@@ -113,6 +116,15 @@ void main(uint3 global_id: SV_DispatchThreadID)
         uint dci;
         InterlockedAdd(draw_commands_count[material_class], task_count, dci);
         dci += pc.offset_table[material_class];
+
+#ifndef FOR_LATE_OCCLUSION_TEST
+        // depth_bins_count == 0 means sorting is disabled for this pass
+        if (material_class == kMatClassMasked && pc.depth_bins_count > 0)
+        {
+            uint depth_bin = get_depth_bin_id(sphere.xyz, sphere.w, frame_cull[0].frustum[4], frame_cull[0].frustum[5], pc.depth_bins_count);
+            InterlockedAdd(depth_bin_sizes[depth_bin], task_count);
+        }
+#endif
 
         for (uint i = task_count; i > 0; i--)
         {

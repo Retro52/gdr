@@ -35,6 +35,7 @@ namespace shader_constants
 
     static const uint kTaskWorkGroups           = 64;
     static const uint kMeshWorkGroups           = 128;
+    static const uint kMaxDepthBins             = 256;
     static const uint kMaxTaskDispatchDimension = 65535;
 
     static const uint kInstanceIdMask = ~(1u << 31);
