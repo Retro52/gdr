@@ -17,7 +17,7 @@ void main(uint3 group_id: SV_GroupID, uint3 local_id: SV_GroupThreadID)
         uint cmd_idx = group_idx + pc.cmd_offset;
         uint instance_id       = draw_task_cmds[cmd_idx].instance_id;
         uint base_meshlet      = draw_task_cmds[cmd_idx].meshlet_offset;
-        uint meshlets_in_task  = draw_task_cmds[cmd_idx].meshlet_count & 0x7FFFFFFFu;
+        uint meshlets_in_task  = draw_task_cmds[cmd_idx].meshlet_count & 0xFFu;
         uint visibility_bit    = draw_task_cmds[cmd_idx].visibility_offset + local_id.x;
         uint meshlet_id        = base_meshlet + local_id.x;
 

@@ -617,6 +617,7 @@ int app::instance::run()
     bool freeze_cull_data         = false;
     bool enable_manual_submit     = false;
     bool enable_meshlets_pipeline = mesh_shading_supported;
+    bool enable_depth_sort        = m_args.read_numeric("--depth_sort") != 0;
 
     u32 tracy_meshlets_current_section    = 0;
     auto tracy_meshlets_on_section_change = [&]
@@ -831,6 +832,9 @@ int app::instance::run()
                     enable_meshlets_pipeline ? gpass_flags::pre_hizb_mesh : gpass_flags::pre_hizb_indexed;
                 gpass_flags_first_pass = enable_manual_submit ? gpass_flags_first_pass | gpass_flags::mesh_manual_submit
                                                               : gpass_flags_first_pass;
+                // Only the pre-HiZB passes sort, the late pass draws its (few) disoccluded masked objects unsorted
+                gpass_flags_first_pass = enable_depth_sort ? gpass_flags_first_pass | gpass_flags::depth_sort
+                                                           : gpass_flags_first_pass;
 
                 gpass.draw(buffer,
                            resources,
@@ -978,6 +982,8 @@ int app::instance::run()
                     tracy_meshlets_on_section_change();
                 }
                 ImGui::EndDisabled();
+
+                ImGui::Checkbox("Depth sort masked draws", &enable_depth_sort);
 
                 ImGuiWidgets::EnumDrag("AA mode", aa_mode);
                 ImGuiWidgets::EnumDrag("Debug view", draw_debug_mode);

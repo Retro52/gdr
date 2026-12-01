@@ -145,6 +145,16 @@
       "cull_pass_patch.comp"
     ]
   },
+  "depth_bin_pipeline": {
+    "shaders": [
+      "depth_bin.comp"
+    ]
+  },
+  "depth_bin_prefix_sum_pipeline": {
+    "shaders": [
+      "depth_bin_prefix_sum.comp"
+    ]
+  },
   "indexed_render_pipeline": {
     "shaders": [
       "mesh.vert",

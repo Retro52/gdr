@@ -77,3 +77,17 @@ bool is_hizb_occluded2(
 
     return false;
 }
+
+// Logarithmic bin of the sphere's nearest view-space depth, so front-to-back order holds across bins.
+// Must stay bit-exact between cull_pass and depth_bin, as both independently derive the same bin id.
+uint get_depth_bin_id(
+        float3 center,
+        float radius,
+        float znear,
+        float zfar,
+        uint bins_count)
+{
+    precise float depth = clamp(-center.z - radius, znear, zfar);
+    precise float t     = log2(depth / znear) / log2(zfar / znear);
+    return min(uint(t * float(bins_count)), bins_count - 1);
+}
