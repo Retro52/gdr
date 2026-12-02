@@ -10,7 +10,7 @@ namespace platform
     struct ffx_module
     {
         decltype(&ffxQuery) ffxQuery                   = nullptr;
-        decltype(&ffxConfigure) ffxDispatch            = nullptr;
+        decltype(&ffxDispatch) ffxDispatch             = nullptr;
         decltype(&ffxConfigure) ffxConfigure           = nullptr;
         decltype(&ffxCreateContext) ffxCreateContext   = nullptr;
         decltype(&ffxDestroyContext) ffxDestroyContext = nullptr;

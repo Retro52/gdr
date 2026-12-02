@@ -2,45 +2,7 @@
 #include <render/platform/vk/vk_query.hpp>
 #include <tracy/Tracy.hpp>
 
-void platform::vk_query::end_and_advance(VkCommandBuffer cmd)
-{
-    end(cmd, ++index);
-}
-
-void platform::vk_query::end(VkCommandBuffer cmd, u32 query) const
-{
-    ZoneScoped;
-    if (handle)
-    {
-        vkCmdEndQuery(cmd, handle, query);
-    }
-}
-
-void platform::vk_query::reset(VkCommandBuffer cmd, const u32 first, const u32 count)
-{
-    ZoneScoped;
-    if (handle)
-    {
-        index = 0;
-        vkCmdResetQueryPool(cmd, handle, first, count);
-    }
-}
-
-void platform::vk_query::begin(VkCommandBuffer cmd, const u32 query, const u32 flags) const
-{
-    ZoneScoped;
-    if (handle)
-    {
-        vkCmdBeginQuery(cmd, handle, query, flags);
-    }
-}
-
-void platform::vk_query::begin_next(VkCommandBuffer cmd, const u32 flags) const
-{
-    begin(cmd, index + 1, flags);
-}
-
-result<platform::vk_query> platform::vk_create_query_pool(VkDevice device, u32 queries, VkQueryType type)
+result<platform::vk_query> platform::vk_create_query_pool(VkDevice device, const u32 queries, const VkQueryType type)
 {
     ZoneScoped;
     assert2(type != VK_QUERY_TYPE_PIPELINE_STATISTICS);
@@ -53,15 +15,16 @@ result<platform::vk_query> platform::vk_create_query_pool(VkDevice device, u32 q
 
     VkQueryPool pool;
     VK_RETURN_ON_FAIL(vkCreateQueryPool(device, &create_info, nullptr, &pool));
+    vkResetQueryPool(device, pool, 0, queries);
 
-    return vk_query {.handle = pool};
+    return vk_query {.handle = pool, .stride = sizeof(u64)};
 }
 
-result<platform::vk_query> platform::vk_create_pipeline_stat_query_pool(VkDevice device, u32 queries,
-                                                                        VkQueryPipelineStatisticFlags flags)
+result<platform::vk_query> platform::vk_create_pipeline_stat_query_pool(VkDevice device, const u32 queries,
+                                                                        const VkQueryPipelineStatisticFlags flags)
 {
     ZoneScoped;
-    VkQueryPoolCreateInfo create_info = {
+    const VkQueryPoolCreateInfo create_info = {
         .sType              = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
         .queryType          = VK_QUERY_TYPE_PIPELINE_STATISTICS,
         .queryCount         = queries,
@@ -70,8 +33,18 @@ result<platform::vk_query> platform::vk_create_pipeline_stat_query_pool(VkDevice
 
     VkQueryPool pool;
     VK_RETURN_ON_FAIL(vkCreateQueryPool(device, &create_info, nullptr, &pool));
+    vkResetQueryPool(device, pool, 0, queries);
 
-    return vk_query {.handle = pool};
+    VkDeviceSize stride = 0;
+    for (u32 i = 0; i <= VK_QUERY_PIPELINE_STATISTIC_FLAG_BITS_MAX_ENUM; i <<= 1)
+    {
+        if (flags & i)
+        {
+            stride += sizeof(u64);
+        }
+    }
+
+    return vk_query {.handle = pool, .stride = stride};
 }
 
 void platform::vk_destroy_query_pool(VkDevice device, vk_query& query)

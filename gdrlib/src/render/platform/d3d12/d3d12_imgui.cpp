@@ -4,11 +4,13 @@
 #include <backends/imgui_impl_sdl3.h>
 #include <cmath>
 #include <imgui.h>
+#include <implot.h>
 
 void platform::d3d12_imgui_init(d3d12_context& ctx, SDL_Window* window, const u32 sc_image_count)
 {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     (void)io;
 
@@ -65,6 +67,9 @@ void platform::d3d12_imgui_shutdown()
 {
     ImGui_ImplDX12_Shutdown();
     ImGui_ImplSDL3_Shutdown();
+
+    ImPlot::DestroyContext();
+    ImGui::DestroyContext();
 }
 
 void platform::d3d12_imgui_new_frame()
