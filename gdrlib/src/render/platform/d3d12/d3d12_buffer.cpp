@@ -37,10 +37,10 @@ auto platform::d3d12_create_buffer(D3D12MA::Allocator* allocator, const u64 size
     result.size = size;
     result.va   = handle->GetGPUVirtualAddress();
 
-    if (heap == D3D12_HEAP_TYPE_UPLOAD)
+    if (heap == D3D12_HEAP_TYPE_UPLOAD || heap == D3D12_HEAP_TYPE_READBACK)
     {
         constexpr D3D12_RANGE kRangeNoRead {.Begin = 0, .End = 0};
-        D3D12_RETURN_ON_FAIL(handle->Map(0, &kRangeNoRead, &result.mapped));
+        D3D12_RETURN_ON_FAIL(handle->Map(0, heap == D3D12_HEAP_TYPE_UPLOAD ? &kRangeNoRead : nullptr, &result.mapped));
     }
 
     return result;

@@ -3,6 +3,7 @@
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
+#include <glm/fwd.hpp>
 #include <pod_types.hpp>
 
 #include <limits>
@@ -10,6 +11,10 @@
 using vec2 = glm::vec2;
 using vec3 = glm::vec3;
 using vec4 = glm::vec4;
+
+using f64vec2 = glm::f64vec2;
+using f64vec3 = glm::f64vec3;
+using f64vec4 = glm::f64vec4;
 
 using ivec2 = glm::ivec2;
 using ivec3 = glm::ivec3;

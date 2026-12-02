@@ -57,6 +57,10 @@ namespace rhi
                                                          const pso_options& options);
     using destroy_pso_pfn         = void (*)(context context, pipeline& pso);
 
+    using create_query_pfn  = result<query> (*)(context context, const create_query_info& query_info);
+    using destroy_query_pfn = void (*)(context context, query& query);
+
+    using query_timestamp_period_pfn       = result<f64> (*)(context context);
     using query_swapchain_image_index_pfn  = result<u32> (*)(swapchain swapchain);
     using query_swapchain_images_count_pfn = result<u32> (*)(swapchain swapchain);
     using query_shader_stage_pfn           = result<shader_stage> (*)(shader shader);
@@ -123,6 +127,11 @@ namespace rhi
                                                       rhi::buffer count_buffer, u64 count_offset, u32 max_count,
                                                       u32 stride);
 
+    using cmd_query_write_time_pfn = void (*)(command_buffer cmd, query query, u32 slot);
+    using cmd_query_begin_pfn      = void (*)(command_buffer cmd, query query, u32 slot);
+    using cmd_query_end_pfn        = void (*)(command_buffer cmd, query query, u32 slot);
+    using cmd_query_resolve_pfn = void (*)(command_buffer cmd, query query, buffer readback, uvec2 range, u32 offset);
+
     using cmd_debug_label_begin_pfn = void (*)(command_buffer cmd, context context, const debug_label& label);
     using cmd_debug_label_end_pfn   = void (*)(command_buffer cmd, context context);
 
@@ -185,8 +194,12 @@ namespace rhi
         create_graphics_pso_pfn create_graphics_pso;
         destroy_pso_pfn destroy_pso;
 
+        create_query_pfn create_query;
+        destroy_query_pfn destroy_query;
+
         query_shader_stage_pfn query_shader_stage;
         query_feature_support_pfn query_feature_support;
+        query_timestamp_period_pfn query_timestamp_period;
         query_swapchain_image_index_pfn query_swapchain_image_index;
         query_swapchain_images_count_pfn query_swapchain_images_count;
         query_swapchain_color_format_pfn query_swapchain_color_format;
@@ -237,6 +250,11 @@ namespace rhi
 
         cmd_draw_mesh_indirect_pfn cmd_draw_mesh_indirect;
         cmd_draw_mesh_indirect_count_pfn cmd_draw_mesh_indirect_count;
+
+        cmd_query_write_time_pfn cmd_query_write_time;
+        cmd_query_begin_pfn cmd_query_begin;
+        cmd_query_end_pfn cmd_query_end;
+        cmd_query_resolve_pfn cmd_query_resolve;
 
         cmd_debug_label_begin_pfn cmd_debug_label_begin;
         cmd_debug_label_end_pfn cmd_debug_label_end;

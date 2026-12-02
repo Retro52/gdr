@@ -42,7 +42,11 @@ namespace rhi
                                             std::span<const bindless_set> sets, const pso_options& options);
     void vk_destroy_pso(context context, pipeline& pso);
 
+    result<query> vk_create_query(context context, const create_query_info& query_info);
+    void vk_destroy_query(context context, query& query);
+
     result<shader_stage> vk_query_shader_stage(shader shader);
+    result<f64> vk_query_timestamp_period(context context);
     result<u32> vk_query_swapchain_image_index(swapchain swapchain);
     result<u32> vk_query_swapchain_images_count(swapchain swapchain);
     result<image_format> vk_query_swapchain_color_format(swapchain swapchain);
@@ -102,6 +106,11 @@ namespace rhi
 
     void vk_cmd_draw_mesh_indirect_count(command_buffer cmd, rhi::buffer buffer, u64 offset, rhi::buffer count_buffer,
                                          u64 count_offset, u32 max_count, u32 stride);
+
+    void vk_cmd_query_write_time(command_buffer cmd, query query, u32 slot);
+    void vk_cmd_query_begin(command_buffer cmd, query query, u32 slot);
+    void vk_cmd_query_end(command_buffer cmd, query query, u32 slot);
+    void vk_cmd_query_resolve(command_buffer cmd, query query, buffer readback, uvec2 range, u32 offset);
 
     void vk_cmd_debug_label_begin(command_buffer cmd, context context, const debug_label& label);
     void vk_cmd_debug_label_end(command_buffer cmd, context context);

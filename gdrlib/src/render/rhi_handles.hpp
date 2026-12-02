@@ -28,6 +28,7 @@ namespace rhi
     RHI_REGISTER_HANDLE(context);
     RHI_REGISTER_HANDLE(physical_device);
 
+    RHI_REGISTER_HANDLE(query);
     RHI_REGISTER_HANDLE(queue);
     RHI_REGISTER_HANDLE(fence);
     RHI_REGISTER_HANDLE(image);

@@ -55,3 +55,6 @@
 [submodule "vendors/tinyexr"]
 	path = vendors/tinyexr
 	url = https://github.com/syoyo/tinyexr.git
+[submodule "vendors/implot"]
+	path = vendors/implot
+	url = https://github.com/epezent/implot.git

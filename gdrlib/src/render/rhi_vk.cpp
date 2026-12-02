@@ -7,6 +7,7 @@
 #include <render/platform/vk/vk_ffx.hpp>
 #include <render/platform/vk/vk_imgui.hpp>
 #include <render/platform/vk/vk_pipeline.hpp>
+#include <render/platform/vk/vk_query.hpp>
 #include <render/platform/vk/vk_timeline_semaphore.hpp>
 #include <render/platform/vk/vk_utils.hpp>
 #include <render/rhi_util.hpp>
@@ -781,6 +782,57 @@ void rhi::vk_destroy_pso(context context, pipeline& pso)
     }
 }
 
+auto rhi::vk_create_query(context context, const create_query_info& query_info) -> result<query>
+{
+    ZoneScoped;
+    const auto* vk_ctx = cast_from_handle<platform::vk_context>(context);
+    if (!vk_ctx)
+    {
+        return error("failed to access the context");
+    }
+
+    result<platform::vk_query> query = error("unsupported query type");
+    switch (query_info.kind)
+    {
+    case query_kind::gfx :
+        query = platform::vk_create_pipeline_stat_query_pool(
+            vk_ctx->device,
+            query_info.size,
+            VK_QUERY_PIPELINE_STATISTIC_INPUT_ASSEMBLY_VERTICES_BIT
+                | VK_QUERY_PIPELINE_STATISTIC_INPUT_ASSEMBLY_PRIMITIVES_BIT
+                | VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT
+                | VK_QUERY_PIPELINE_STATISTIC_GEOMETRY_SHADER_INVOCATIONS_BIT
+                | VK_QUERY_PIPELINE_STATISTIC_GEOMETRY_SHADER_PRIMITIVES_BIT
+                | VK_QUERY_PIPELINE_STATISTIC_CLIPPING_INVOCATIONS_BIT
+                | VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT
+                | VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT
+                | VK_QUERY_PIPELINE_STATISTIC_TESSELLATION_CONTROL_SHADER_PATCHES_BIT
+                | VK_QUERY_PIPELINE_STATISTIC_TESSELLATION_EVALUATION_SHADER_INVOCATIONS_BIT
+                | VK_QUERY_PIPELINE_STATISTIC_COMPUTE_SHADER_INVOCATIONS_BIT);
+        break;
+    case query_kind::timestamp :
+        query = platform::vk_create_query_pool(vk_ctx->device, query_info.size, VK_QUERY_TYPE_TIMESTAMP);
+        break;
+    default :
+        break;
+    }
+
+    RESULT_FORWARD_IF_FAILED(query);
+    return create_handle<rhi::query>(*query);
+}
+
+void rhi::vk_destroy_query(context context, query& query)
+{
+    ZoneScoped;
+    const auto* vk_ctx = cast_from_handle<platform::vk_context>(context);
+    auto* vk_query     = cast_from_handle<platform::vk_query>(query);
+    if (vk_ctx && vk_query)
+    {
+        platform::vk_destroy_query_pool(vk_ctx->device, *vk_query);
+        clear_handle(vk_query, query);
+    }
+}
+
 auto rhi::vk_query_shader_stage(shader shader) -> result<shader_stage>
 {
     ZoneScoped;
@@ -801,6 +853,20 @@ auto rhi::vk_query_swapchain_images_count(swapchain swapchain) -> result<u32>
     }
 
     return error("failed to access the swapchain");
+}
+
+auto rhi::vk_query_timestamp_period(context context) -> result<f64>
+{
+    ZoneScoped;
+    if (const auto* vk_ctx = cast_from_handle<platform::vk_context>(context))
+    {
+        VkPhysicalDeviceProperties vk_device_props;
+        vkGetPhysicalDeviceProperties(vk_ctx->physical_device, &vk_device_props);
+
+        return vk_device_props.limits.timestampPeriod;
+    }
+
+    return error("failed to access the context");
 }
 
 auto rhi::vk_query_swapchain_image_index(swapchain swapchain) -> result<u32>
@@ -1548,6 +1614,59 @@ void rhi::vk_cmd_draw_mesh_indirect_count(command_buffer cmd, rhi::buffer buffer
     assert2(offset < vk_buffer->size);
     vkCmdDrawMeshTasksIndirectCountEXT(
         vk_cmd->cmd_buffer, vk_buffer->buffer, offset, vk_buffer_count->buffer, count_offset, max_count, stride);
+}
+
+void rhi::vk_cmd_query_write_time(command_buffer cmd, query query, const u32 slot)
+{
+    const auto* vk_cmd   = cast_from_handle<platform::vk_command_buffer>(cmd);
+    const auto* vk_query = cast_from_handle<platform::vk_query>(query);
+
+    if (vk_cmd && vk_query)
+    {
+        vkCmdWriteTimestamp(vk_cmd->cmd_buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, vk_query->handle, slot);
+    }
+}
+
+void rhi::vk_cmd_query_begin(command_buffer cmd, query query, const u32 slot)
+{
+    const auto* vk_cmd   = cast_from_handle<platform::vk_command_buffer>(cmd);
+    const auto* vk_query = cast_from_handle<platform::vk_query>(query);
+
+    if (vk_cmd && vk_query)
+    {
+        vkCmdBeginQuery(vk_cmd->cmd_buffer, vk_query->handle, slot, 0);
+    }
+}
+
+void rhi::vk_cmd_query_end(command_buffer cmd, query query, const u32 slot)
+{
+    const auto* vk_cmd   = cast_from_handle<platform::vk_command_buffer>(cmd);
+    const auto* vk_query = cast_from_handle<platform::vk_query>(query);
+
+    if (vk_cmd && vk_query)
+    {
+        vkCmdEndQuery(vk_cmd->cmd_buffer, vk_query->handle, slot);
+    }
+}
+
+void rhi::vk_cmd_query_resolve(command_buffer cmd, query query, buffer readback, uvec2 range, u32 offset)
+{
+    const auto* vk_cmd    = cast_from_handle<platform::vk_command_buffer>(cmd);
+    const auto* vk_query  = cast_from_handle<platform::vk_query>(query);
+    const auto* vk_buffer = cast_from_handle<platform::vk_buffer>(readback);
+
+    if (vk_cmd && vk_query && vk_buffer)
+    {
+        vkCmdCopyQueryPoolResults(vk_cmd->cmd_buffer,
+                                  vk_query->handle,
+                                  range.x,
+                                  range.y - range.x,
+                                  vk_buffer->buffer,
+                                  offset,
+                                  vk_query->stride,
+                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+        vkCmdResetQueryPool(vk_cmd->cmd_buffer, vk_query->handle, range.x, range.y - range.x);
+    }
 }
 
 void rhi::vk_cmd_debug_label_begin(command_buffer cmd, context context, const debug_label& label)
