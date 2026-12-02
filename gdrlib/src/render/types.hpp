@@ -30,6 +30,12 @@ namespace rhi
         COUNT
     );
 
+    REGISTER_ENUM(query_kind,
+        timestamp,
+        gfx,
+        COUNT
+    );
+
     REGISTER_ENUM(shader_stage,
         task,
         mesh,
@@ -483,6 +489,12 @@ namespace rhi
         const char* dbg_name = nullptr;
     };
 
+    struct create_query_info
+    {
+        rhi::query_kind kind = query_kind::timestamp;
+        u32 size             = 0;
+    };
+
     struct blit_image_info
     {
         ivec3 src_offset = ivec3(0, 0, 0);
@@ -689,6 +701,26 @@ namespace rhi
         rhi::feature_flag_bits required_features;
         rhi::feature_flag_bits requested_features;
         rhi::feature_flag_bits supported_features;
+    };
+
+    struct query_info_gfx
+    {
+        u64 ia_vertices     = 0;
+        u64 ia_primitives   = 0;
+        u64 vs_invocations  = 0;
+        u64 gs_invocations  = 0;
+        u64 gs_primitives   = 0;
+        u64 prim_rasterized = 0;
+        u64 prim_rendered   = 0;
+        u64 fs_invocations  = 0;
+        u64 ts_patches      = 0;
+        u64 ts_invocations  = 0;
+        u64 cs_invocations  = 0;
+    };
+
+    struct query_info_timestamp
+    {
+        u64 time = 0;
     };
 
     struct ffx_upscale_desc

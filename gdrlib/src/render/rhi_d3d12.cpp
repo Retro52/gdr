@@ -12,6 +12,7 @@
 #include <render/platform/d3d12/d3d12_image.hpp>
 #include <render/platform/d3d12/d3d12_imgui.hpp>
 #include <render/platform/d3d12/d3d12_pipeline.hpp>
+#include <render/platform/d3d12/d3d12_query.hpp>
 #include <render/platform/d3d12/d3d12_sampler.hpp>
 #include <render/platform/d3d12/d3d12_utils.hpp>
 #include <render/platform/vk/vk_utils.hpp>
@@ -737,11 +738,13 @@ auto rhi::d3d12_create_buffer(context context, const create_buffer_info& buffer_
                          ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
                          : D3D12_RESOURCE_FLAG_NONE;
 
-    auto d3d12_buffer =
-        platform::d3d12_create_buffer(d3d12_ctx->allocator.Get(),
-                                      buffer_info.size,
-                                      buffer_info.mapped ? D3D12_HEAP_TYPE_UPLOAD : D3D12_HEAP_TYPE_DEFAULT,
-                                      flags);
+    auto d3d12_buffer = platform::d3d12_create_buffer(
+        d3d12_ctx->allocator.Get(),
+        buffer_info.size,
+        buffer_info.mapped ? (buffer_info.usage_flags & rhi::buffer_usage::copy_dst ? D3D12_HEAP_TYPE_READBACK
+                                                                                    : D3D12_HEAP_TYPE_UPLOAD)
+                           : D3D12_HEAP_TYPE_DEFAULT,
+        flags);
 
     RESULT_FORWARD_IF_FAILED(d3d12_buffer);
 
@@ -1005,6 +1008,44 @@ void rhi::d3d12_destroy_pso(context /* context */, pipeline& pso)
     }
 }
 
+auto rhi::d3d12_create_query(context context, const create_query_info& query_info) -> result<query>
+{
+    ZoneScoped;
+    auto* d3d12_ctx = cast_from_handle<platform::d3d12_context>(context);
+    if (!d3d12_ctx)
+    {
+        return error("Failed to access context");
+    }
+
+    D3D12_QUERY_HEAP_TYPE d3d12_heap_type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    switch (query_info.kind)
+    {
+    case rhi::query_kind::timestamp :
+        d3d12_heap_type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+        break;
+    case rhi::query_kind::gfx :
+        d3d12_heap_type = D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
+        break;
+    default :
+        break;
+    }
+
+    auto d3d12_heap = platform::d3d12_create_query(d3d12_ctx->device.Get(), d3d12_heap_type, query_info.size);
+    RESULT_FORWARD_IF_FAILED(d3d12_heap);
+
+    return create_handle<query>(*d3d12_heap);
+}
+
+void rhi::d3d12_destroy_query(context /* context */, query& query)
+{
+    ZoneScoped;
+    if (auto* d3d12_query = rhi::cast_from_handle<platform::d3d12_query>(query))
+    {
+        platform::d3d12_destroy_query(*d3d12_query);
+        clear_handle(d3d12_query, query);
+    }
+}
+
 auto rhi::d3d12_query_shader_stage(shader shader) -> result<shader_stage>
 {
     ZoneScoped;
@@ -1014,6 +1055,21 @@ auto rhi::d3d12_query_shader_stage(shader shader) -> result<shader_stage>
     }
 
     return error("Failed to query shader stage");
+}
+
+result<f64> rhi::d3d12_query_timestamp_period(context context)
+{
+    ZoneScoped;
+    auto* d3d12_ctx = cast_from_handle<platform::d3d12_context>(context);
+    if (!d3d12_ctx)
+    {
+        return error("Failed to access context");
+    }
+
+    UINT64 frequency = 0;
+    D3D12_RETURN_ON_FAIL(d3d12_ctx->queues[platform::kD3D12_CommandQueueDirect]->GetTimestampFrequency(&frequency));
+
+    return 1e9 / static_cast<f64>(frequency);
 }
 
 result<u32> rhi::d3d12_query_swapchain_image_index(swapchain swapchain)
@@ -2031,6 +2087,56 @@ void rhi::d3d12_cmd_draw_mesh_indirect_count(command_buffer cmd, rhi::buffer buf
         offset,
         d3d12_cnt_buffer->allocation->GetResource(),
         count_offset);
+}
+
+void rhi::d3d12_cmd_query_write_time(command_buffer cmd, query query, u32 slot)
+{
+    ZoneScoped;
+    const auto* d3d12_cmd   = cast_from_handle<platform::d3d12_command_list>(cmd);
+    const auto* d3d12_query = rhi::cast_from_handle<platform::d3d12_query>(query);
+    if (d3d12_cmd && d3d12_query)
+    {
+        d3d12_cmd->command_list->EndQuery(d3d12_query->query.Get(), d3d12_query->type, slot);
+    }
+}
+
+void rhi::d3d12_cmd_query_begin(command_buffer cmd, query query, u32 slot)
+{
+    ZoneScoped;
+    const auto* d3d12_cmd   = cast_from_handle<platform::d3d12_command_list>(cmd);
+    const auto* d3d12_query = rhi::cast_from_handle<platform::d3d12_query>(query);
+    if (d3d12_cmd && d3d12_query)
+    {
+        d3d12_cmd->command_list->BeginQuery(d3d12_query->query.Get(), d3d12_query->type, slot);
+    }
+}
+
+void rhi::d3d12_cmd_query_end(command_buffer cmd, query query, u32 slot)
+{
+    ZoneScoped;
+    const auto* d3d12_cmd   = cast_from_handle<platform::d3d12_command_list>(cmd);
+    const auto* d3d12_query = rhi::cast_from_handle<platform::d3d12_query>(query);
+    if (d3d12_cmd && d3d12_query)
+    {
+        d3d12_cmd->command_list->EndQuery(d3d12_query->query.Get(), d3d12_query->type, slot);
+    }
+}
+
+void rhi::d3d12_cmd_query_resolve(command_buffer cmd, query query, buffer readback, uvec2 range, u32 offset)
+{
+    ZoneScoped;
+    const auto* d3d12_cmd    = cast_from_handle<platform::d3d12_command_list>(cmd);
+    const auto* d3d12_buffer = cast_from_handle<platform::d3d12_buffer>(readback);
+    const auto* d3d12_query  = rhi::cast_from_handle<platform::d3d12_query>(query);
+    if (d3d12_cmd && d3d12_query && d3d12_buffer)
+    {
+        d3d12_cmd->command_list->ResolveQueryData(d3d12_query->query.Get(),
+                                                  d3d12_query->type,
+                                                  range.x,
+                                                  range.y - range.x,
+                                                  d3d12_buffer->allocation->GetResource(),
+                                                  offset);
+    }
 }
 
 void rhi::d3d12_cmd_debug_label_begin(command_buffer cmd, context context, const debug_label& label)

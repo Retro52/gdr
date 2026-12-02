@@ -29,6 +29,7 @@
 #include <window.hpp>
 
 #include <imgui.h>
+#include <implot.h>
 
 #define EDITOR 1
 
@@ -44,6 +45,12 @@ namespace
     REGISTER_ENUM(debug_mode, shaded, lit, lit_diffuse, lit_ambient, lit_specular, uv, normal, tangent, depth, velocity,
                   world_pos, color, metallic, roughness, albedo_texture, normal_texture, orm_texture, triangle_id,
                   meshlet_id, instance_id, triangle_face, index_size_bytes);
+
+    struct dt_history
+    {
+        f64 cpu;
+        f64 gpu;
+    };
 
     struct frames_tracker
     {
@@ -309,6 +316,54 @@ namespace
         data.counters.buckets_offset = loader::make_offset_table(data.counters.buckets);
         return data;
     }
+
+    void draw_frame_times(const dt_history* data, const u32 count, const u32 offset)
+    {
+        f64 cpu_avg = 0.0, gpu_avg = 0.0;
+        f64vec2 y_axis_range = vec2(kF32Max, 0.0F);
+
+        for (int i = 0; i < count; ++i)
+        {
+            cpu_avg += data[i].cpu;
+            gpu_avg += data[i].gpu;
+
+            y_axis_range.x = std::min({y_axis_range.x, data[i].cpu, data[i].gpu});
+            y_axis_range.y = std::max({y_axis_range.y, data[i].cpu, data[i].gpu});
+        }
+        if (count > 0)
+        {
+            cpu_avg /= count;
+            gpu_avg /= count;
+        }
+
+        if (ImPlot::BeginPlot("Frame times", ImVec2(-1, 200)))
+        {
+            ImPlot::SetupAxes("frame", "ms", ImPlotAxisFlags_NoTickLabels, ImPlotAxisFlags_None);
+            ImPlot::SetupAxisLimits(ImAxis_X1, 0, count - 1, ImPlotCond_Always);
+            ImPlot::SetupAxisLimits(ImAxis_Y1, y_axis_range.x - 1.0F, y_axis_range.y + 1.0F, ImPlotCond_Always);
+            ImPlot::SetupLegend(ImPlotLocation_NorthWest);
+
+            ImPlotSpec spec;
+            spec.Offset = offset;
+            spec.Stride = sizeof(data[0]);
+
+            ImPlot::PlotLine(core::stack_string::make_formatted("CPU (avg %.2f ms)###cpu", cpu_avg).c_str(),
+                             &data[0].cpu,
+                             count,
+                             1.0,
+                             0.0,
+                             spec);
+
+            ImPlot::PlotLine(core::stack_string::make_formatted("GPU (avg %.2f ms)###gpu", gpu_avg).c_str(),
+                             &data[0].gpu,
+                             count,
+                             1.0,
+                             0.0,
+                             spec);
+
+            ImPlot::EndPlot();
+        }
+    }
 }
 
 // dumb order of initialization issue here, but what can u do
@@ -394,7 +449,7 @@ int app::instance::run()
     RESULT_EXIT_IF_FAILED(context);
 
     constexpr auto kFramesInFlight     = 2;
-    constexpr auto kRequestImagesCount = 3;
+    constexpr auto kRequestImagesCount = 4;
     constexpr auto kSwapchainVsync     = false;
     constexpr auto kSwapchainFormat    = rhi::image_format::r8g8b8a8un;
 
@@ -628,6 +683,7 @@ int app::instance::run()
     f32 envmap_compensation_ev = 0.0f;
     f32 envmap_intensity       = 1250.0f;
 
+    bool async_present            = true;
     bool fsr_aa_reset             = false;
     bool freeze_cull_data         = false;
     bool enable_meshlets_pipeline = mesh_shading_supported;
@@ -711,7 +767,6 @@ int app::instance::run()
         return static_cast<T>(SDL_GetPerformanceCounter()) / static_cast<T>(SDL_GetPerformanceFrequency());
     };
 
-    f64 last_frame_time = get_time();
     camera_controller controller(m_events_queue, camera);
 
     frames_tracker tracker;
@@ -746,17 +801,36 @@ int app::instance::run()
         m_rhi.destroy_command_buffer(*context, cmd);
     }
 
-    auto render_loop = [&]()
+    struct per_frame_query_data
+    {
+        rhi::query frame_time_query;
+        mapped_buffer readback;
+    };
+
+    per_frame_query_data per_frame_queries[kFramesInFlight];
+    f64 time_freq = *m_rhi.query_timestamp_period(*context);
+
+    for (auto& query : per_frame_queries)
+    {
+        query.frame_time_query = *m_rhi.create_query(*context, {.kind = rhi::query_kind::timestamp, .size = 256});
+        query.readback         = mapped_buffer::create(m_rhi, *context, 16_KB, rhi::buffer_usage::copy_dst);
+    }
+
+    constexpr u32 kDtHistoryFrames = 256;
+    std::array<dt_history, kDtHistoryFrames> dt_history;
+
+    f64 last_frame_time = get_time();
+    auto render_loop    = [&]()
     {
         ZoneScopedN("app.instance.run.render_loop");
         const f64 current_time = get_time();
-        const f64 dt           = current_time - last_frame_time;
+        const f64 cpu_dt       = current_time - last_frame_time;
 
         last_frame_time = current_time;
 
         auto& camera_transform = camera.get_component<transform_component>();
         auto& camera_data      = camera.get_component<camera_component>();
-        controller.update(static_cast<f32>(dt));
+        controller.update(static_cast<f32>(cpu_dt));
 
         watcher.poll();
 
@@ -778,6 +852,16 @@ int app::instance::run()
             return;
         }
 
+        f64 gpu_dt        = 0.0;
+        auto& frame_query = per_frame_queries[tracker.frame_index];
+
+        if (tracker.frame_count > kFramesInFlight)
+        {
+            const auto* prev_frame_timing = static_cast<const rhi::query_info_timestamp*>(frame_query.readback.mapped);
+            gpu_dt = time_freq * static_cast<f64>(prev_frame_timing[1].time - prev_frame_timing[0].time) / 1e6;
+        }
+        dt_history[tracker.frame_count % kDtHistoryFrames] = {.cpu = cpu_dt * 1000.0F, .gpu = gpu_dt};
+
         tracker.submit(
             [&](const rhi::command_buffer buffer)
             {
@@ -785,6 +869,7 @@ int app::instance::run()
 
                 m_rhi.cmd_begin_recording(buffer);
                 m_rhi.cmd_debug_label_begin(buffer, *context, {.label = "Frame"});
+                m_rhi.cmd_query_write_time(buffer, frame_query.frame_time_query, 0);
 
                 auto& frame_cull_data_buffer = resources.frame_cull_data_buffer();
                 if (!freeze_cull_data)
@@ -899,7 +984,7 @@ int app::instance::run()
                                       .enable_sharpness = true,
                                       .sharpness        = 1.0F,
 
-                                      .dt_ms              = static_cast<f32>(dt * 1000.0F),
+                                      .dt_ms              = static_cast<f32>(cpu_dt * 1000.0F),
                                       .camera_far_plane   = kF32Max,
                                       .camera_near_plane  = camera_data.near_plane,
                                       .camera_fov_radians = camera_data.horizontal_fov,
@@ -951,12 +1036,16 @@ int app::instance::run()
                 ImGuizmo::BeginFrame();
 
                 static f64 smoothed_dt = 0.0;
-                smoothed_dt            = smoothed_dt * 0.95 + dt * 0.05;
+                smoothed_dt            = smoothed_dt * 0.95 + cpu_dt * 0.05;
 
                 ImGuiWidgets::TopBar(
                     [&]
                     {
-                        ImGui::Text("DT: %.2f ms (%.2f FPS)", smoothed_dt * 1000.0, ImGui::GetIO().Framerate);
+                        ImGui::Text("CPU: %.2f ms (%.2f FPS)", smoothed_dt * 1000.0, ImGui::GetIO().Framerate);
+                    },
+                    [&]
+                    {
+                        ImGui::Text("GPU: %.2f ms", gpu_dt);
                     },
                     [&]
                     {
@@ -1018,6 +1107,11 @@ int app::instance::run()
                     SDL_SetClipboardText(cli.c_str());
                 }
 
+                ImGui::Checkbox("Compute queue present", &async_present);
+                draw_frame_times(dt_history.data(),
+                                 core::min(tracker.frame_count - 1, kDtHistoryFrames),
+                                 tracker.frame_count % kDtHistoryFrames);
+
                 auto inv_debug_camera_view = glm::inverse(debug_camera_view);
                 if (freeze_cull_data
                     && ImGuiWidgets::Gizmo(camera_view,
@@ -1045,6 +1139,9 @@ int app::instance::run()
                                      });
 
                 m_rhi.cmd_debug_label_end(buffer, *context);
+                m_rhi.cmd_query_write_time(buffer, frame_query.frame_time_query, 1);
+                m_rhi.cmd_query_resolve(
+                    buffer, frame_query.frame_time_query, frame_query.readback.buffer, uvec2(0, 2), 0);
                 m_rhi.cmd_end_recording(buffer);
 
                 const auto signal                   = tracker.get_frame_signal_info();
@@ -1058,7 +1155,9 @@ int app::instance::run()
                                  .sc_to_sync      = *swapchain,
                 });
 
-                m_rhi.present(*swapchain, *m_rhi.query_queue(*context, rhi::queue_kind::compute));
+                m_rhi.present(
+                    *swapchain,
+                    *m_rhi.query_queue(*context, async_present ? rhi::queue_kind::compute : rhi::queue_kind::gfx));
 
                 FrameMark;
             });
@@ -1106,6 +1205,11 @@ int app::instance::run()
     m_rhi.destroy_sampler(*context, resources.bindless_sampler);
     m_rhi.destroy_bindless_set(*context, resources.bindless_textures);
 
+    for (auto& query : per_frame_queries)
+    {
+        m_rhi.destroy_buffer(*context, query.readback.buffer);
+        m_rhi.destroy_query(*context, query.frame_time_query);
+    }
     for (auto& buffer : resources.world_data_buffers)
     {
         m_rhi.destroy_buffer(*context, buffer.buffer);

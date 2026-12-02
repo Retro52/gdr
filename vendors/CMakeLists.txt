@@ -50,18 +50,20 @@ endif ()
 
 add_subdirectory(volk)
 
-file(GLOB IMGUI_SOURCES "imgui/*.cpp" "imgui/*.c" "ImGuizmo/src/*")
+file(GLOB IMGUI_SOURCES  "imgui/*.cpp" "imgui/*.c" "implot/*.cpp" "ImGuizmo/src/*")
 
-list(APPEND IMGUI_SOURCES "imgui/misc/cpp/imgui_stdlib.cpp")
-list(APPEND IMGUI_SOURCES "imgui/backends/imgui_impl_sdl3.cpp")
-list(APPEND IMGUI_SOURCES "imgui/backends/imgui_impl_vulkan.cpp")
+list(APPEND IMGUI_SOURCES
+        "imgui/misc/cpp/imgui_stdlib.cpp"
+        "imgui/backends/imgui_impl_sdl3.cpp"
+        "imgui/backends/imgui_impl_vulkan.cpp"
+)
 if (WIN32)
     list(APPEND IMGUI_SOURCES "imgui/backends/imgui_impl_dx12.cpp")
 endif ()
 
 add_library(imgui STATIC ${IMGUI_SOURCES})
 
-target_include_directories(imgui PUBLIC imgui ImGuizmo/src)
+target_include_directories(imgui PUBLIC imgui implot ImGuizmo/src)
 target_compile_definitions(imgui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK)
 
 target_link_libraries(imgui PUBLIC SDL3::SDL3 volk::volk)

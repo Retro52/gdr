@@ -9,6 +9,7 @@
 #include <backends/imgui_impl_vulkan.h>
 #include <cmath>
 #include <imgui.h>
+#include <implot.h>
 
 void platform::vk_imgui::begin_frame()
 {
@@ -286,6 +287,7 @@ auto platform::vk_imgui_create_context(const platform::vk_context& ctx, SDL_Wind
 {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     (void)io;
 
@@ -394,5 +396,8 @@ void platform::vk_imgui_destroy_context(const platform::vk_context& ctx, vk_imgu
 
     ImGui_ImplVulkan_Shutdown();
     ImGui_ImplSDL3_Shutdown();
+
+    ImPlot::DestroyContext();
+    ImGui::DestroyContext();
 }
 

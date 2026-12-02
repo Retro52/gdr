@@ -42,8 +42,12 @@ rhi::impl rhi::create_for_d3d12()
         .create_graphics_pso = d3d12_create_graphics_pso,
         .destroy_pso         = d3d12_destroy_pso,
 
+        .create_query  = d3d12_create_query,
+        .destroy_query = d3d12_destroy_query,
+
         .query_shader_stage           = d3d12_query_shader_stage,
         .query_feature_support        = d3d12_query_feature_support,
+        .query_timestamp_period       = d3d12_query_timestamp_period,
         .query_swapchain_image_index  = d3d12_query_swapchain_image_index,
         .query_swapchain_images_count = d3d12_query_swapchain_images_count,
         .query_swapchain_color_format = d3d12_query_swapchain_color_format,
@@ -95,6 +99,11 @@ rhi::impl rhi::create_for_d3d12()
 
         .cmd_draw_mesh_indirect       = d3d12_cmd_draw_mesh_indirect,
         .cmd_draw_mesh_indirect_count = d3d12_cmd_draw_mesh_indirect_count,
+
+        .cmd_query_write_time = d3d12_cmd_query_write_time,
+        .cmd_query_begin      = d3d12_cmd_query_begin,
+        .cmd_query_end        = d3d12_cmd_query_end,
+        .cmd_query_resolve    = d3d12_cmd_query_resolve,
 
         .cmd_debug_label_begin = d3d12_cmd_debug_label_begin,
         .cmd_debug_label_end   = d3d12_cmd_debug_label_end,
@@ -157,8 +166,12 @@ rhi::impl rhi::create_for_vk()
         .create_graphics_pso = vk_create_graphics_pso,
         .destroy_pso         = vk_destroy_pso,
 
+        .create_query  = vk_create_query,
+        .destroy_query = vk_destroy_query,
+
         .query_shader_stage           = vk_query_shader_stage,
         .query_feature_support        = vk_query_feature_support,
+        .query_timestamp_period       = vk_query_timestamp_period,
         .query_swapchain_image_index  = vk_query_swapchain_image_index,
         .query_swapchain_images_count = vk_query_swapchain_images_count,
         .query_swapchain_color_format = vk_query_swapchain_color_format,
@@ -210,6 +223,11 @@ rhi::impl rhi::create_for_vk()
 
         .cmd_draw_mesh_indirect       = vk_cmd_draw_mesh_indirect,
         .cmd_draw_mesh_indirect_count = vk_cmd_draw_mesh_indirect_count,
+
+        .cmd_query_write_time = vk_cmd_query_write_time,
+        .cmd_query_begin      = vk_cmd_query_begin,
+        .cmd_query_end        = vk_cmd_query_end,
+        .cmd_query_resolve    = vk_cmd_query_resolve,
 
         .cmd_debug_label_begin = vk_cmd_debug_label_begin,
         .cmd_debug_label_end   = vk_cmd_debug_label_end,
