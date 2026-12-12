@@ -51,6 +51,19 @@ namespace loader
         bytes pdata;
     };
 
+    struct draw_buckets
+    {
+        material_buckets counts {};
+        material_buckets offsets {};
+
+        [[nodiscard]] u32 end(const u32 material_class) const
+        {
+            return offsets[material_class] + counts[material_class];
+        }
+
+        [[nodiscard]] u32 total() const { return offsets.back() + counts.back(); }
+    };
+
     struct scene_counters
     {
         u64 vertices   = 0;
@@ -62,8 +75,9 @@ namespace loader
         u64 max_onscreen_meshlets  = 0;
         u64 max_onscreen_triangles = 0;
 
-        material_buckets buckets {};
-        material_buckets buckets_offset {};
+        draw_buckets tasks;
+        draw_buckets meshlet_draws;
+        draw_buckets indexed_draws;
     };
 
     struct prim_layout
@@ -118,6 +132,8 @@ namespace loader
     u32 get_max_lod_meshlets(const loader::primitive& prim);
 
     material_buckets make_offset_table(const material_buckets& materials);
+
+    void build_draw_buckets(scene_data& data);
 
     result<meshes_data> load_meshes(const fs::path& path);
 

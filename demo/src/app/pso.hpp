@@ -21,23 +21,26 @@ namespace app
         mesh_resolve_pipeline = "mesh_resolve_pipeline"_crc32,
         vert_resolve_pipeline = "vert_resolve_pipeline"_crc32,
 
-        task_cull_pipeline           = "task_cull_pipeline"_crc32,
-        task_occlusion_cull_pipeline = "task_occlusion_cull_pipeline"_crc32,
+        instance_cull_pipeline      = "instance_cull_pipeline"_crc32,
+        instance_cull_late_pipeline = "instance_cull_late_pipeline"_crc32,
 
-        task_count_patch_pipeline = "task_count_patch_pipeline"_crc32,
+        dispatch_count_patch_pipeline = "dispatch_count_patch_pipeline"_crc32,
 
-        task_render_pipeline         = "task_render_pipeline"_crc32,
-        task_render_late_pipeline    = "task_render_late_pipeline"_crc32,
-        task_render_ds_pipeline      = "task_render_ds_pipeline"_crc32,
-        task_render_ds_late_pipeline = "task_render_ds_late_pipeline"_crc32,
+        mesh_render_pipeline    = "mesh_render_pipeline"_crc32,
+        mesh_render_ds_pipeline = "mesh_render_ds_pipeline"_crc32,
 
         indexed_render_pipeline    = "indexed_render_pipeline"_crc32,
         indexed_render_ds_pipeline = "indexed_render_ds_pipeline"_crc32,
 
-        mesh_to_indexed_pipeline         = "mesh_to_indexed_pipeline"_crc32,
-        mesh_to_indexed_late_pipeline    = "mesh_to_indexed_late_pipeline"_crc32,
-        mesh_to_indexed_ds_pipeline      = "mesh_to_indexed_ds_pipeline"_crc32,
-        mesh_to_indexed_ds_late_pipeline = "mesh_to_indexed_ds_late_pipeline"_crc32,
+        meshlet_cull_indexed_pipeline         = "meshlet_cull_indexed_pipeline"_crc32,
+        meshlet_cull_indexed_late_pipeline    = "meshlet_cull_indexed_late_pipeline"_crc32,
+        meshlet_cull_indexed_ds_pipeline      = "meshlet_cull_indexed_ds_pipeline"_crc32,
+        meshlet_cull_indexed_ds_late_pipeline = "meshlet_cull_indexed_ds_late_pipeline"_crc32,
+
+        meshlet_cull_mesh_pipeline         = "meshlet_cull_mesh_pipeline"_crc32,
+        meshlet_cull_mesh_late_pipeline    = "meshlet_cull_mesh_late_pipeline"_crc32,
+        meshlet_cull_mesh_ds_pipeline      = "meshlet_cull_mesh_ds_pipeline"_crc32,
+        meshlet_cull_mesh_ds_late_pipeline = "meshlet_cull_mesh_ds_late_pipeline"_crc32,
 
         build_hizb_pipeline        = "build_hizb_pipeline"_crc32,
         equirect_unpack_pipeline   = "equirect_unpack_pipeline"_crc32,

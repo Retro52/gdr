@@ -307,13 +307,9 @@ namespace
 
             data.counters.max_onscreen_triangles += loader::get_max_lod_tris(primitives[id_random]);
             data.counters.max_onscreen_meshlets += loader::get_max_lod_meshlets(data.primitives[id_random]);
-
-            data.counters.buckets[material.material_class] +=
-                (loader::get_max_lod_meshlets(data.primitives[id_random]) + shader_constants::kTaskWorkGroups - 1)
-                / shader_constants::kTaskWorkGroups;
         }
 
-        data.counters.buckets_offset = loader::make_offset_table(data.counters.buckets);
+        loader::build_draw_buckets(data);
         return data;
     }
 
@@ -1079,8 +1075,8 @@ int app::instance::run()
 
                 const char* names[] = {
                     "LODs",
-                    "Frustum cull",
-                    "Occlusion cull",
+                    "Instance frustum cull",
+                    "Instance occlusion cull",
                     "Meshlets cone cull",
                     "Meshlets frustum cull",
                     "Meshlets occlusion cull",

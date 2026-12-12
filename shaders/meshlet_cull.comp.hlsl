@@ -4,34 +4,38 @@
 #include "include/shaders/types.hlsl.h"
 
 StructuredBuffer<Meshlet>      meshlets:       register(t0);
-ByteAddressBuffer              meshlet_data:   register(t1);
-StructuredBuffer<MeshData>     meshes_data:    register(t2);
-StructuredBuffer<MeshInstance> mesh_instances: register(t3);
+StructuredBuffer<MeshInstance> mesh_instances: register(t1);
 
-StructuredBuffer<DrawTaskCommandIndirect> draw_mesh_cmds:      register(t4);
-StructuredBuffer<uint>                    draw_mesh_cmd_count: register(t5);
+StructuredBuffer<DrawTaskCommandIndirect> task_cmds:   register(t2);
+StructuredBuffer<uint4>                   task_counts: register(t3);
+StructuredBuffer<FrameCullData>           frame_cull:  register(t4);
 
-StructuredBuffer<FrameCullData>           frame_cull:          register(t6);
-RWStructuredBuffer<uint>                  indices:             register(u7);
-RWStructuredBuffer<DrawIndexedIndirect>   draw_indirects:      register(u8);
-RWStructuredBuffer<uint>                  indexed_draw_counts: register(u9);
-
-#ifdef FOR_LATE_OCCLUSION_TEST
-RWStructuredBuffer<uint> meshlets_visibility_buffer: register(u10);
-
-[[vk::combinedImageSampler]] Texture2D    depth_pyramid:         register(t11);
-[[vk::combinedImageSampler]] SamplerState depth_pyramid_sampler: register(s11);
+RWStructuredBuffer<uint4> draw_counts: register(u5);
+#ifdef FOR_MESH_PIPELINE
+RWStructuredBuffer<DrawMeshletCommand>  mesh_commands:    register(u6);
 #else
-StructuredBuffer<uint> meshlets_visibility_buffer: register(t10);
+RWStructuredBuffer<DrawIndexedIndirect> indexed_commands: register(u6);
 #endif
 
+#ifdef FOR_LATE_OCCLUSION_TEST
+RWStructuredBuffer<uint> meshlets_visibility_buffer: register(u7);
+
+[[vk::combinedImageSampler]] Texture2D    depth_pyramid:         register(t8);
+[[vk::combinedImageSampler]] SamplerState depth_pyramid_sampler: register(s8);
+#else
+StructuredBuffer<uint> meshlets_visibility_buffer: register(t7);
+#endif
+
+#ifndef FOR_MESH_PIPELINE
 static const uint kEmitMaskWords = (kTaskWorkGroups + 31) / 32;
 groupshared uint s_emit_mask[kEmitMaskWords];
+#endif
 
 struct PushConstants
 {
-    uint cmd_offset;
+    uint task_offset;
     uint count_offset;
+    uint draw_offset;
 };
 
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc: register(b0);
@@ -41,16 +45,15 @@ struct PushConstants
 void main(uint3 group_id: SV_GroupID, uint3 local_id: SV_GroupThreadID)
 {
     uint group_idx = group_id.y * kMaxTaskDispatchDimension + group_id.x;
-    if (group_idx >= draw_mesh_cmd_count[pc.count_offset])
+    if (group_idx >= task_counts[pc.count_offset].w)
         return;
 
-    uint cmd_idx = group_idx + pc.cmd_offset;
+    uint cmd_idx = group_idx + pc.task_offset;
 
-    uint instance_id      = draw_mesh_cmds[cmd_idx].instance_id;
-    uint meshlets_in_task = draw_mesh_cmds[cmd_idx].meshlet_count & 0x7FFFFFFFu;
-    uint meshlet_id       = draw_mesh_cmds[cmd_idx].meshlet_offset + local_id.x;
-    uint visibility_bit   = draw_mesh_cmds[cmd_idx].visibility_offset + local_id.x;
-    uint cmd_base_vertex = meshes_data[mesh_instances[instance_id].mesh_data_index].base_vertex;
+    uint instance_id      = task_cmds[cmd_idx].instance_id;
+    uint meshlets_in_task = task_cmds[cmd_idx].meshlet_count & 0x7FFFFFFFu;
+    uint meshlet_id       = task_cmds[cmd_idx].meshlet_offset + local_id.x;
+    uint visibility_bit   = task_cmds[cmd_idx].visibility_offset + local_id.x;
 
     float4 cone;
     float4 sphere;
@@ -84,7 +87,7 @@ void main(uint3 group_id: SV_GroupID, uint3 local_id: SV_GroupThreadID)
     bool emit = visible && local_id.x < meshlets_in_task;
 
 #ifdef FOR_LATE_OCCLUSION_TEST
-    bool drawn_in_early = was_visible_last_frame && visible && GET_BIT(draw_mesh_cmds[cmd_idx].meshlet_count, 31) == 1;
+    bool drawn_in_early = was_visible_last_frame && visible && GET_BIT(task_cmds[cmd_idx].meshlet_count, 31) == 1;
     if (visible && DBG_GET_BIT1(frame_cull[0].flags, kMeshletOcclusionCullBit) == 1 && is_valid_proj)
     {
         visible = !is_hizb_occluded(
@@ -111,6 +114,22 @@ void main(uint3 group_id: SV_GroupID, uint3 local_id: SV_GroupThreadID)
     emit = emit && (was_visible_last_frame || DBG_GET_BIT1(frame_cull[0].flags, kMeshletOcclusionCullBit) == 0);
 #endif
 
+#ifdef FOR_MESH_PIPELINE
+    const uint emit_count = WaveActiveCountBits(emit);
+    const uint emit_slot  = WavePrefixCountBits(emit);
+
+    uint base_dci = 0;
+    if (WaveIsFirstLane() && emit_count > 0)
+        InterlockedAdd(draw_counts[pc.count_offset].w, emit_count, base_dci);
+
+    base_dci = WaveReadLaneFirst(base_dci);
+    if (emit)
+    {
+        const uint dci = pc.draw_offset + base_dci + emit_slot;
+        mesh_commands[dci].meshlet_id  = meshlet_id;
+        mesh_commands[dci].instance_id = instance_id;
+    }
+#else
     const uint t = local_id.x;
 
     if (t < kEmitMaskWords)
@@ -129,7 +148,7 @@ void main(uint3 group_id: SV_GroupID, uint3 local_id: SV_GroupThreadID)
 
     uint base_dci = 0;
     if (WaveIsFirstLane() && run_count > 0)
-        InterlockedAdd(indexed_draw_counts[1], run_count, base_dci);
+        InterlockedAdd(draw_counts[pc.count_offset].w, run_count, base_dci);
 
     base_dci = WaveReadLaneFirst(base_dci);
 
@@ -148,18 +167,19 @@ void main(uint3 group_id: SV_GroupID, uint3 local_id: SV_GroupThreadID)
         const uint first_index  = meshlets[meshlet_id].index_offset;
         const uint end_index    = meshlets[last_meshlet].index_offset + meshlets[last_meshlet].triangles_count() * 3;
 
-        const uint dci = base_dci + run_slot;
+        const uint dci = pc.draw_offset + base_dci + run_slot;
 
 #ifdef EMULATE_DRAW_ID
-        draw_indirects[dci].first_instance = dci;
+        indexed_commands[dci].first_instance = dci;
 #else
-        draw_indirects[dci].first_instance = 0;
+        indexed_commands[dci].first_instance = 0;
 #endif
-        draw_indirects[dci].instance_count = 1;
-        draw_indirects[dci].instance_id    = instance_id;
-        draw_indirects[dci].vertex_offset  = int(cmd_base_vertex);
+        indexed_commands[dci].instance_count = 1;
+        indexed_commands[dci].instance_id    = instance_id;
+        indexed_commands[dci].vertex_offset  = int(mesh_instances[instance_id].base_vertex);
 
-        draw_indirects[dci].first_index = first_index;
-        draw_indirects[dci].index_count = end_index - first_index;
+        indexed_commands[dci].first_index = first_index;
+        indexed_commands[dci].index_count = end_index - first_index;
     }
+#endif
 }

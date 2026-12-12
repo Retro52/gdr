@@ -4,19 +4,19 @@
 
 #define TRANSPARENCIES_BUCKET_ONLY 0
 
-StructuredBuffer<MeshData>     meshes_data:         register(t0);
-StructuredBuffer<MeshInstance> mesh_instances:      register(t1);
-StructuredBuffer<MeshMaterial> mesh_materials:      register(t2);
-RWStructuredBuffer<uint>       draw_commands_count: register(u3);
+StructuredBuffer<MeshData>     meshes_data:    register(t0);
+StructuredBuffer<MeshInstance> mesh_instances: register(t1);
+StructuredBuffer<MeshMaterial> mesh_materials: register(t2);
+RWStructuredBuffer<uint4>      task_counts:    register(u3);
 
 #ifdef FOR_LATE_OCCLUSION_TEST
-RWStructuredBuffer<uint> mesh_visibility_buffer: register(u4);
+RWStructuredBuffer<uint> instance_visibility_buffer: register(u4);
 #else
-StructuredBuffer<uint> mesh_visibility_buffer: register(t4);
+StructuredBuffer<uint> instance_visibility_buffer: register(t4);
 #endif
 
-StructuredBuffer<FrameCullData>             frame_cull:         register(t5);
-RWStructuredBuffer<DrawTaskCommandIndirect> draw_indirect_cmds: register(u6);
+StructuredBuffer<FrameCullData>             frame_cull: register(t5);
+RWStructuredBuffer<DrawTaskCommandIndirect> task_cmds:  register(u6);
 
 #ifdef FOR_LATE_OCCLUSION_TEST
 [[vk::combinedImageSampler]] Texture2D    depth_pyramid:         register(t7);
@@ -40,7 +40,7 @@ void main(uint3 global_id: SV_DispatchThreadID)
         return;
     }
 
-    bool inv_visibility_bit = (GET_BIT(mesh_visibility_buffer[idx >> 5], idx & 31u) == 0);
+    bool inv_visibility_bit = (GET_BIT(instance_visibility_buffer[idx >> 5], idx & 31u) == 0);
     uint material_class = uint(mesh_materials[mesh_instances[idx].material_index].material_class);
 
 #if TRANSPARENCIES_BUCKET_ONLY
@@ -50,9 +50,9 @@ void main(uint3 global_id: SV_DispatchThreadID)
 #endif
 
 #ifdef FOR_LATE_OCCLUSION_TEST
-    const bool early_out = DBG_GET_BIT1(frame_cull[0].flags, kOcclusionCullBit) == 0 && !bucket_only;
+    const bool early_out = DBG_GET_BIT1(frame_cull[0].flags, kInstanceOcclusionCullBit) == 0 && !bucket_only;
 #else
-    bool early_out = (inv_visibility_bit && DBG_GET_BIT1(frame_cull[0].flags, kOcclusionCullBit) == 1) || bucket_only;
+    bool early_out = (inv_visibility_bit && DBG_GET_BIT1(frame_cull[0].flags, kInstanceOcclusionCullBit) == 1) || bucket_only;
 #endif
 
     if (early_out)
@@ -71,12 +71,12 @@ void main(uint3 global_id: SV_DispatchThreadID)
         sphere
     );
 
-    bool visible = DBG_GET_BIT1(frame_cull[0].flags, kFrustumCullBit) == 0
+    bool visible = DBG_GET_BIT1(frame_cull[0].flags, kInstanceFrustumCullBit) == 0
                    || is_within_frustum(sphere.xyz, sphere.w, frame_cull[0].frustum);
 
     // draw only last frame occluders
 #ifdef FOR_LATE_OCCLUSION_TEST
-    if (visible && DBG_GET_BIT1(frame_cull[0].flags, kOcclusionCullBit) == 1)
+    if (visible && DBG_GET_BIT1(frame_cull[0].flags, kInstanceOcclusionCullBit) == 1)
     {
         visible = !is_hizb_occluded2(
                 sphere.xyz,
@@ -111,29 +111,29 @@ void main(uint3 global_id: SV_DispatchThreadID)
         uint task_count = (selected_lod.meshlets_count + kTaskWorkGroups - 1) / kTaskWorkGroups;
 
         uint dci;
-        InterlockedAdd(draw_commands_count[material_class], task_count, dci);
+        InterlockedAdd(task_counts[material_class].w, task_count, dci);
         dci += pc.offset_table[material_class];
 
         for (uint i = task_count; i > 0; i--)
         {
             uint dcii = dci + task_count - i;
             uint offset = kTaskWorkGroups * (task_count - i);
-            draw_indirect_cmds[dcii].instance_id = idx;
-            draw_indirect_cmds[dcii].meshlet_offset = selected_lod.base_meshlet + offset;
-            draw_indirect_cmds[dcii].visibility_offset = mesh_instances[idx].visibility_offset + offset;
+            task_cmds[dcii].instance_id = idx;
+            task_cmds[dcii].meshlet_offset = selected_lod.base_meshlet + offset;
+            task_cmds[dcii].visibility_offset = mesh_instances[idx].visibility_offset + offset;
 #ifdef FOR_LATE_OCCLUSION_TEST
             uint drawn_in_early_bit = (!inv_visibility_bit && !bucket_only) ? 1 : 0;
-            draw_indirect_cmds[dcii].meshlet_count = min(selected_lod.meshlets_count - offset, kTaskWorkGroups) | drawn_in_early_bit << 31;
+            task_cmds[dcii].meshlet_count = min(selected_lod.meshlets_count - offset, kTaskWorkGroups) | drawn_in_early_bit << 31;
 #else
-            draw_indirect_cmds[dcii].meshlet_count = min(selected_lod.meshlets_count - offset, kTaskWorkGroups);
+            task_cmds[dcii].meshlet_count = min(selected_lod.meshlets_count - offset, kTaskWorkGroups);
 #endif
         }
     }
 
 #ifdef FOR_LATE_OCCLUSION_TEST
     if (visible)
-        InterlockedOr(mesh_visibility_buffer[idx >> 5], 1u << (idx & 31u));
+        InterlockedOr(instance_visibility_buffer[idx >> 5], 1u << (idx & 31u));
     else
-        InterlockedAnd(mesh_visibility_buffer[idx >> 5], ~(1u << (idx & 31u)));
+        InterlockedAnd(instance_visibility_buffer[idx >> 5], ~(1u << (idx & 31u)));
 #endif
 }

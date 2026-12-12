@@ -101,11 +101,10 @@ namespace shader_types
         float3 max;
     };
 
-    struct DrawMeshletsTask
+    struct DrawMeshletCommand
     {
+        uint meshlet_id;
         uint instance_id;
-        uint base_vertex;
-        uint meshlet_ids[kTaskWorkGroups];
     };
 
     struct MeshLod

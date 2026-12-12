@@ -30,15 +30,15 @@ void app::zero_buffer(const rhi::impl& rhi, const rhi::command_buffer cmd, const
     ZoneScoped;
 
 #ifdef __APPLE__
-    constexpr auto stage_bits = rhi::barrier_stage::indirect | rhi::barrier_stage::compute_shader;
+    constexpr auto kStageBits = rhi::barrier_stage::indirect | rhi::barrier_stage::compute_shader;
 #else
-    constexpr auto stage_bits = rhi::barrier_stage::indirect | rhi::barrier_stage::task_shader
-                              | rhi::barrier_stage::mesh_shader | rhi::barrier_stage::compute_shader;
+    constexpr auto kStageBits =
+        rhi::barrier_stage::indirect | rhi::barrier_stage::mesh_shader | rhi::barrier_stage::compute_shader;
 #endif
 
     const rhi::buffer_barrier pre_barrier = {
         .buffer = draw_count_buffer,
-        .before = {.stages = stage_bits,
+        .before = {.stages = kStageBits,
                    .access = rhi::barrier_access::indirect_read | rhi::barrier_access::storage_read
                            | rhi::barrier_access::storage_write                                 },
         .after  = {.stages = rhi::barrier_stage::copy, .access = rhi::barrier_access::copy_write}

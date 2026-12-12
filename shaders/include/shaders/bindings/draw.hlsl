@@ -14,9 +14,6 @@ namespace shader_bindings::draw
     const uint kTextureBinding     = 6;
     const uint kDrawBinding        = 7;
     const uint kCountBinding       = 8;
-    const uint kCullBinding        = 9;
-    const uint kVisibilityBinding  = 10;
-    const uint kHiZBinding         = 11;
 }
 #endif
 
@@ -31,19 +28,10 @@ StructuredBuffer<MeshData>            meshes_data:               register(t4);
 StructuredBuffer<MeshInstance>        mesh_instances:            register(t5);
 SamplerState                          textures_sampler:          register(s6);
 #ifdef FOR_MESH_PIPELINE
-StructuredBuffer<DrawTaskCommandIndirect> draw_mesh_cmds:        register(t7);
-StructuredBuffer<uint>                    draw_mesh_count:       register(t8);
-StructuredBuffer<FrameCullData>           frame_cull:            register(t9);
-
-#ifdef FOR_LATE_OCCLUSION_TEST
-RWStructuredBuffer<uint> meshlets_visibility_buffer:             register(u10);
-[[vk::combinedImageSampler]] Texture2D    depth_pyramid:         register(t11);
-[[vk::combinedImageSampler]] SamplerState depth_pyramid_sampler: register(s11);
+StructuredBuffer<DrawMeshletCommand>  draw_mesh_cmds:            register(t7);
+StructuredBuffer<uint4>               draw_mesh_count:           register(t8);
 #else
-StructuredBuffer<uint> meshlets_visibility_buffer:               register(t10);
-#endif
-#else
-StructuredBuffer<DrawIndexedIndirect>     draw_cmds:             register(t7);
+StructuredBuffer<DrawIndexedIndirect> draw_cmds:                 register(t7);
 #endif
 
 [[vk::push_constant]] ConstantBuffer<DrawPushConstants> pc: register(b0);

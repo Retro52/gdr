@@ -7,13 +7,13 @@ namespace shader_constants
 {
     using uint = unsigned int;
 #endif
-    static const uint kLodFlagBit              = 0;
-    static const uint kFrustumCullBit          = 1;
-    static const uint kOcclusionCullBit        = 2;
-    static const uint kMeshletConeCullBit      = 3;
-    static const uint kMeshletFrustumCullBit   = 4;
-    static const uint kMeshletOcclusionCullBit = 5;
-    static const uint kSmallMeshletsCullBit    = 6;
+    static const uint kLodFlagBit               = 0;
+    static const uint kInstanceFrustumCullBit   = 1;
+    static const uint kInstanceOcclusionCullBit = 2;
+    static const uint kMeshletConeCullBit       = 3;
+    static const uint kMeshletFrustumCullBit    = 4;
+    static const uint kMeshletOcclusionCullBit  = 5;
+    static const uint kSmallMeshletsCullBit     = 6;
 
     static const uint kMatGlossBit        = 0;
     static const uint kMatTransmitanceBit = 1;
@@ -35,7 +35,7 @@ namespace shader_constants
 
     static const uint kTaskWorkGroups           = 64;
     static const uint kMeshWorkGroups           = 128;
-    static const uint kMaxTaskDispatchDimension = 65535;
+    static const uint kMaxTaskDispatchDimension = 4194304;
 
     static const uint kInstanceIdMask = ~(1u << 31);
 

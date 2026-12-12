@@ -284,11 +284,6 @@ static loader::material build_material(const cgltf_data* data, const cgltf_mater
     return mat;
 }
 
-static u32 get_max_draw_commands(const u32 meshlets_count)
-{
-    return (meshlets_count + shader_constants::kTaskWorkGroups - 1) / shader_constants::kTaskWorkGroups;
-}
-
 static core::heap_array<loader::prim_info> collect_primitives(const cgltf_data* data,
                                                               core::heap_array<loader::mesh_info>& descriptors,
                                                               core::heap_array<core::stack_string>* debug_names)
@@ -436,6 +431,29 @@ auto loader::make_offset_table(const material_buckets& materials) -> material_bu
     }
 
     return result;
+}
+
+void loader::build_draw_buckets(scene_data& data)
+{
+    constexpr u32 kTaskSize = shader_constants::kTaskWorkGroups;
+    static_assert(kTaskSize % 2 == 0, "indexed draw bound assumes runs never straddle an odd-sized task");
+
+    scene_counters& counters = data.counters;
+    for (const auto& instance : data.instances)
+    {
+        const u32 m_class  = data.materials[instance.material_index].material_class;
+        const u32 meshlets = get_max_lod_meshlets(data.primitives[instance.mesh_data_index]);
+
+        counters.tasks.counts[m_class] += (meshlets + kTaskSize - 1) / kTaskSize;
+        counters.meshlet_draws.counts[m_class] += meshlets;
+        // adjacent visible meshlets merge into one draw, so the worst case is every other meshlet culled
+        counters.indexed_draws.counts[m_class] += (meshlets + 1) / 2;
+    }
+
+    for (draw_buckets* buckets : {&counters.tasks, &counters.meshlet_draws, &counters.indexed_draws})
+    {
+        buckets->offsets = make_offset_table(buckets->counts);
+    }
 }
 
 auto loader::load_texture(const fs::path& path) -> result<texture_desc>
@@ -658,8 +676,6 @@ auto loader::load_scene(const fs::path& path, scene& scene) -> result<scene_data
                 instance.material_index    = node->mesh->primitives[j].material
                                                ? (cgltf_material_index(data, node->mesh->primitives[j].material) + 1)
                                                : 0;
-                scene_data.counters.buckets[scene_data.materials[instance.material_index].material_class] +=
-                    get_max_draw_commands(get_max_lod_meshlets(scene_data.primitives[desc.offset + j]));
 
                 ++scene_data.counters.instances;
                 scene_data.counters.max_onscreen_triangles += get_max_lod_tris(raw_meshes[desc.offset + j]);
@@ -705,7 +721,7 @@ auto loader::load_scene(const fs::path& path, scene& scene) -> result<scene_data
 #endif
     }
 
-    scene_data.counters.buckets_offset = make_offset_table(scene_data.counters.buckets);
+    build_draw_buckets(scene_data);
     textures_wg.wait_till_done();
     return scene_data;
 }
