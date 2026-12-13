@@ -1,4 +1,90 @@
 #include <render/platform/d3d12/d3d12_barrier.hpp>
+#include <render/platform/d3d12/d3d12_utils.hpp>
+
+static void d3d12_restrict_to_copy_queue(D3D12_BARRIER_SYNC& sync, D3D12_BARRIER_ACCESS& access)
+{
+    sync = sync == D3D12_BARRIER_SYNC_NONE ? D3D12_BARRIER_SYNC_NONE : D3D12_BARRIER_SYNC_COPY;
+    access &= D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST;
+    if (access == D3D12_BARRIER_ACCESS_COMMON)
+    {
+        access = D3D12_BARRIER_ACCESS_NO_ACCESS;
+    }
+}
+
+static void d3d12_legalize_global_scope(D3D12_BARRIER_SYNC& sync, D3D12_BARRIER_ACCESS& access)
+{
+    constexpr auto kAttachmentSync   = D3D12_BARRIER_SYNC_RENDER_TARGET | D3D12_BARRIER_SYNC_DEPTH_STENCIL;
+    constexpr auto kAttachmentAccess = D3D12_BARRIER_ACCESS_RENDER_TARGET | D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ
+                                     | D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE;
+
+    sync &= ~kAttachmentSync;
+    if (access != D3D12_BARRIER_ACCESS_NO_ACCESS)
+    {
+        access &= ~kAttachmentAccess;
+    }
+
+    if (sync == D3D12_BARRIER_SYNC_NONE || access == D3D12_BARRIER_ACCESS_COMMON)
+    {
+        access = D3D12_BARRIER_ACCESS_NO_ACCESS;
+    }
+
+    if (sync & D3D12_BARRIER_SYNC_ALL)
+    {
+        sync = D3D12_BARRIER_SYNC_ALL;
+        return;
+    }
+
+    if (access == D3D12_BARRIER_ACCESS_NO_ACCESS)
+    {
+        return;
+    }
+
+    struct sync_access
+    {
+        D3D12_BARRIER_SYNC sync;
+        D3D12_BARRIER_ACCESS compatible;
+        D3D12_BARRIER_ACCESS fallback;
+    };
+
+    constexpr auto kShaderAccess = D3D12_BARRIER_ACCESS_CONSTANT_BUFFER | D3D12_BARRIER_ACCESS_SHADER_RESOURCE
+                                 | D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+
+    constexpr sync_access kTable[] = {
+        {.sync       = D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,
+         .compatible = D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT,
+         .fallback   = D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT},
+        {.sync       = D3D12_BARRIER_SYNC_INDEX_INPUT,
+         .compatible = D3D12_BARRIER_ACCESS_INDEX_BUFFER,
+         .fallback   = D3D12_BARRIER_ACCESS_INDEX_BUFFER     },
+        {.sync       = D3D12_BARRIER_SYNC_VERTEX_SHADING,
+         .compatible = kShaderAccess | D3D12_BARRIER_ACCESS_VERTEX_BUFFER,
+         .fallback   = D3D12_BARRIER_ACCESS_SHADER_RESOURCE  },
+        {.sync       = D3D12_BARRIER_SYNC_PIXEL_SHADING,
+         .compatible = kShaderAccess,
+         .fallback   = D3D12_BARRIER_ACCESS_SHADER_RESOURCE  },
+        {.sync       = D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+         .compatible = kShaderAccess,
+         .fallback   = D3D12_BARRIER_ACCESS_SHADER_RESOURCE  },
+        {.sync       = D3D12_BARRIER_SYNC_DRAW,
+         .compatible = kShaderAccess | D3D12_BARRIER_ACCESS_VERTEX_BUFFER | D3D12_BARRIER_ACCESS_INDEX_BUFFER,
+         .fallback   = D3D12_BARRIER_ACCESS_SHADER_RESOURCE  },
+        {.sync       = D3D12_BARRIER_SYNC_COPY,
+         .compatible = D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST,
+         .fallback   = D3D12_BARRIER_ACCESS_COPY_SOURCE      },
+        {.sync       = D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW,
+         .compatible = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+         .fallback   = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS },
+    };
+
+    const D3D12_BARRIER_ACCESS requested = access;
+    for (const auto& entry : kTable)
+    {
+        if ((sync & entry.sync) && !(requested & entry.compatible))
+        {
+            access |= entry.fallback;
+        }
+    }
+}
 
 D3D12_GLOBAL_BARRIER platform::d3d12_full_barrier()
 {
@@ -8,6 +94,29 @@ D3D12_GLOBAL_BARRIER platform::d3d12_full_barrier()
         .AccessBefore = D3D12_BARRIER_ACCESS_COMMON,
         .AccessAfter  = D3D12_BARRIER_ACCESS_COMMON,
     };
+}
+
+D3D12_GLOBAL_BARRIER platform::d3d12_rhi_parse_global_barrier(const rhi::barrier_scope& before,
+                                                              const rhi::barrier_scope& after,
+                                                              const D3D12_COMMAND_LIST_TYPE list_type)
+{
+    D3D12_GLOBAL_BARRIER barrier {
+        .SyncBefore   = d3d12_rhi_parse_stage_flags(before.stages),
+        .SyncAfter    = d3d12_rhi_parse_stage_flags(after.stages),
+        .AccessBefore = d3d12_rhi_parse_access_flags(before.access),
+        .AccessAfter  = d3d12_rhi_parse_access_flags(after.access),
+    };
+
+    d3d12_legalize_global_scope(barrier.SyncBefore, barrier.AccessBefore);
+    d3d12_legalize_global_scope(barrier.SyncAfter, barrier.AccessAfter);
+
+    if (list_type == D3D12_COMMAND_LIST_TYPE_COPY)
+    {
+        d3d12_restrict_to_copy_queue(barrier.SyncBefore, barrier.AccessBefore);
+        d3d12_restrict_to_copy_queue(barrier.SyncAfter, barrier.AccessAfter);
+    }
+
+    return barrier;
 }
 
 D3D12_TEXTURE_BARRIER platform::d3d12_initialize_texture_barrier(ID3D12Resource* resource)

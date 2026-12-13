@@ -2,10 +2,15 @@
 
 #include <core/containers/heap_array.hpp>
 #include <render/platform/d3d12/d3d12.hpp>
+#include <render/types.hpp>
 
 namespace platform
 {
     D3D12_GLOBAL_BARRIER d3d12_full_barrier();
+
+    D3D12_GLOBAL_BARRIER d3d12_rhi_parse_global_barrier(const rhi::barrier_scope& before,
+                                                        const rhi::barrier_scope& after,
+                                                        D3D12_COMMAND_LIST_TYPE list_type);
 
     D3D12_TEXTURE_BARRIER d3d12_initialize_texture_barrier(ID3D12Resource* resource);
 

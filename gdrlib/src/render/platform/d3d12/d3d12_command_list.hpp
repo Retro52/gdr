@@ -50,8 +50,9 @@ namespace platform
 
     struct d3d12_command_list
     {
-        u32 pc_size     = 0;
-        u8 pc_data[252] = {};
+        u8 pc_data[248]              = {};
+        u32 pc_size                  = 0;
+        D3D12_COMMAND_LIST_TYPE type = D3D12_COMMAND_LIST_TYPE_DIRECT;
 
         ID3D12Device* device = nullptr;
 

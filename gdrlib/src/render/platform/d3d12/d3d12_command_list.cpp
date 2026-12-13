@@ -53,7 +53,7 @@ auto platform::d3d12_create_command_list(ID3D12Device4* device, D3D12MA::Allocat
     -> result<d3d12_command_list>
 {
     ZoneScoped;
-    d3d12_command_list result {.device = device};
+    d3d12_command_list result {.type = type, .device = device};
     if (type != D3D12_COMMAND_LIST_TYPE_COPY)
     {
         result.shader_visible_heaps = heaps;

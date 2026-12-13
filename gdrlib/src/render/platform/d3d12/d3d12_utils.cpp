@@ -523,7 +523,8 @@ D3D12_BARRIER_SYNC platform::d3d12_rhi_parse_stage_flags(const rhi::barrier_stag
             result |= D3D12_BARRIER_SYNC_RENDER_TARGET;
             break;
         case rhi::barrier_stage::copy :
-            result |= D3D12_BARRIER_SYNC_COPY;
+            result |= D3D12_BARRIER_SYNC_COPY | D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW
+                    | D3D12_BARRIER_SYNC_COMPUTE_SHADING;
             break;
         case rhi::barrier_stage::all_graphics :
             result |= D3D12_BARRIER_SYNC_DRAW | D3D12_BARRIER_SYNC_EXECUTE_INDIRECT;
@@ -583,10 +584,10 @@ D3D12_BARRIER_ACCESS platform::d3d12_rhi_parse_access_flags(const rhi::barrier_a
             result |= D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE;
             break;
         case rhi::barrier_access::copy_read :
-            result |= D3D12_BARRIER_ACCESS_COPY_SOURCE;
+            result |= D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_SHADER_RESOURCE;
             break;
         case rhi::barrier_access::copy_write :
-            result |= D3D12_BARRIER_ACCESS_COPY_DEST;
+            result |= D3D12_BARRIER_ACCESS_COPY_DEST | D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
             break;
         default :
         case rhi::barrier_access::none :

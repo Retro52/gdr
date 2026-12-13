@@ -373,7 +373,7 @@ static rhi::impl load_rhi(const app::argv_handler& args)
         logging::s_instance->set_log_level(static_cast<quill::LogLevel>(ll));
     }
 
-    const bool use_dx12 = args.read_numeric("--use_dx12");
+    const bool use_dx12 = args.has_option("--use_dx12");
 
 #if GDR_ENABLE_DX12_BACKEND
     return use_dx12 ? rhi::create_for_d3d12() : rhi::create_for_vk();
@@ -391,15 +391,15 @@ static rhi::instance_desc get_instance_desc(const app::argv_handler& args)
                               .request(rhi::feature_flag::mesh_shading);
 
 #if defined(NDEBUG)
-    if (args.read_numeric("--validation", 0))
+    if (args.has_option("--validation", false))
 #else
-    if (args.read_numeric("--validation", 1))
+    if (args.has_option("--validation", true))
 #endif
     {
         features_table.request(rhi::feature_flag::validation);
     }
 
-    if (args.read_numeric("--labels", 1))
+    if (args.has_option("--labels", true))
     {
         features_table.request(rhi::feature_flag::debug_labels);
     }
@@ -434,7 +434,7 @@ int app::instance::run()
         return -1;
     }
 
-    const bool wait_for_debugger = m_args.read_numeric("--wait_for_debugger");
+    const bool wait_for_debugger = m_args.has_option("--wait_for_debugger");
     while (wait_for_debugger && !debug::is_debugger_present())
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));

@@ -362,7 +362,6 @@ static void d3d12_rhi_blit_images(platform::d3d12_command_list* d3d12_cmd, const
     d3d12_rhi_add_view_access(
         barriers, dst_view, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
 
-    d3d12_rhi_full_barrier(d3d12_cmd->command_list.Get());
     d3d12_rhi_texture_barriers(d3d12_cmd->command_list.Get(), barriers);
 
     const auto groups = d3d12_align_wg3(
@@ -1299,24 +1298,60 @@ void rhi::d3d12_cmd_barriers(command_buffer cmd, const barrier_batch& barriers)
         return;
     }
 
-    core::local_array<D3D12_TEXTURE_BARRIER, 8> image_barriers;
-    for (u32 i = 0; i < barriers.images.size(); ++i)
+    barrier_scope before;
+    barrier_scope after;
+    const auto merge = [&](const barrier_scope& entry_before, const barrier_scope& entry_after)
     {
-        d3d12_rhi_append_discard_barriers(image_barriers, barriers.images[i]);
+        before.stages = before.stages | entry_before.stages;
+        before.access = before.access | entry_before.access;
+        after.stages  = after.stages | entry_after.stages;
+        after.access  = after.access | entry_after.access;
+    };
+
+    core::local_array<D3D12_TEXTURE_BARRIER, 8> image_barriers;
+    for (const auto& image_barrier : barriers.images)
+    {
+        merge(image_barrier.before, image_barrier.after);
+        d3d12_rhi_append_discard_barriers(image_barriers, image_barrier);
+    }
+
+    for (const auto& buffer_barrier : barriers.buffers)
+    {
+        merge(buffer_barrier.before, buffer_barrier.after);
+    }
+
+    for (const auto& global_barrier : barriers.globals)
+    {
+        merge(global_barrier.before, global_barrier.after);
+    }
+
+    const auto global = platform::d3d12_rhi_parse_global_barrier(before, after, d3d12_cmd->type);
+
+    u32 groups_count              = 0;
+    D3D12_BARRIER_GROUP groups[2] = {};
+
+    if (global.SyncBefore != D3D12_BARRIER_SYNC_NONE && global.SyncAfter != D3D12_BARRIER_SYNC_NONE)
+    {
+        groups[groups_count++] = D3D12_BARRIER_GROUP {
+            .Type            = D3D12_BARRIER_TYPE_GLOBAL,
+            .NumBarriers     = 1,
+            .pGlobalBarriers = &global,
+        };
     }
 
     if (!image_barriers.empty())
     {
-        const auto group = D3D12_BARRIER_GROUP {
+        groups[groups_count++] = D3D12_BARRIER_GROUP {
             .Type             = D3D12_BARRIER_TYPE_TEXTURE,
             .NumBarriers      = static_cast<u32>(image_barriers.size()),
             .pTextureBarriers = image_barriers.data(),
         };
-
-        d3d12_cmd->command_list->Barrier(1, &group);
     }
 
-    d3d12_rhi_full_barrier(d3d12_cmd->command_list.Get());
+    if (groups_count > 0)
+    {
+        d3d12_cmd->command_list->Barrier(groups_count, groups);
+    }
 }
 
 void rhi::d3d12_cmd_image_blit(command_buffer cmd, image src, image dst, const blit_image_info& info)

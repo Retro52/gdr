@@ -42,6 +42,19 @@ namespace app
             return -1;
         }
 
+        bool has_option(const char* name, const bool default_value = false) const noexcept
+        {
+            for (int i = 1; i < m_argc - 1; ++i)
+            {
+                if (core::cx_streq(name, m_argv[i]))
+                {
+                    return true;
+                }
+            }
+
+            return default_value;
+        }
+
         template<typename Func, typename T>
         T extract(const char* name, const T default_value, Func&& f) const noexcept
         {
