@@ -1007,9 +1007,15 @@ int app::instance::run()
                 fsr_aa_reset = false;
                 aa_pass.draw(buffer, params);
 
+                bool respect_tonemap_choice =
+                    draw_debug_mode == debug_mode::shaded || draw_debug_mode == debug_mode::lit
+                    || draw_debug_mode == debug_mode::lit_ambient || draw_debug_mode == debug_mode::lit_diffuse
+                    || draw_debug_mode == debug_mode::lit_specular;
+
                 pass_post_process::draw_params post_params {
                     .color    = aa_pass.output,
-                    .pipeline = pipelines[pso_id::tonemap_pipeline],
+                    .pipeline = respect_tonemap_choice ? pipelines[pso_id::tonemap_neutral_pipeline]
+                                                       : pipelines[pso_id::tonemap_passthrough_pipeline],
                 };
 
                 pp_pass.draw(buffer, post_params);

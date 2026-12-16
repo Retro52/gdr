@@ -22,5 +22,12 @@ void main(uint3 global_id: SV_DispatchThreadID)
     }
 
     float3 color  = i_hdr_color[pixel].xyz;
+
+#if   defined(TONEMAP_NEUTRAL)
     o_color[pixel] = from_linear(float4(tonemap(color), 1.0F));
+#elif defined(TONEMAP_PASSTHROUGH)
+    o_color[pixel] = float4(color, 1.0F);
+#else
+#error "Undecisive type, huh?"
+#endif
 }

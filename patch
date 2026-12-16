@@ -1,0 +1,118 @@
+diff --git a/demo/src/app/app.cpp b/demo/src/app/app.cpp
+index 747f16b..fe70ebc 100644
+--- a/demo/src/app/app.cpp
++++ b/demo/src/app/app.cpp
+@@ -1170,9 +1170,15 @@ int app::instance::run()
+                 fsr_aa_reset = false;
+                 aa_pass.draw(buffer, params);
+ 
++                bool respect_tonemap_choice =
++                    draw_debug_mode == debug_mode::shaded || draw_debug_mode == debug_mode::lit
++                    || draw_debug_mode == debug_mode::lit_ambient || draw_debug_mode == debug_mode::lit_diffuse
++                    || draw_debug_mode == debug_mode::lit_specular;
++
+                 pass_post_process::draw_params post_params {
+                     .color    = aa_pass.output,
+-                    .pipeline = pipelines[pso_id::tonemap_pipeline],
++                    .pipeline = respect_tonemap_choice ? pipelines[pso_id::tonemap_neutral_pipeline]
++                                                       : pipelines[pso_id::tonemap_passthrough_pipeline],
+                 };
+ 
+                 pp_pass.draw(buffer, post_params);
+diff --git a/demo/src/app/pso.hpp b/demo/src/app/pso.hpp
+index 036112a..df9db0a 100644
+--- a/demo/src/app/pso.hpp
++++ b/demo/src/app/pso.hpp
+@@ -15,9 +15,11 @@ namespace app
+         frustum_debug_face = "frustum_debug_face"_crc32,
+ 
+         fxaa_pipeline          = "fxaa_pipeline"_crc32,
+-        tonemap_pipeline       = "tonemap_pipeline"_crc32,
+         mv_from_depth_pipeline = "mv_from_depth_pipeline"_crc32,
+ 
++        tonemap_neutral_pipeline     = "tonemap_neutral_pipeline"_crc32,
++        tonemap_passthrough_pipeline = "tonemap_passthrough_pipeline"_crc32,
++
+         mesh_resolve_pipeline = "mesh_resolve_pipeline"_crc32,
+         vert_resolve_pipeline = "vert_resolve_pipeline"_crc32,
+ 
+diff --git a/shaders/pipelines.json b/shaders/pipelines.json
+index d653151..2df7565 100644
+--- a/shaders/pipelines.json
++++ b/shaders/pipelines.json
+@@ -183,9 +183,14 @@
+       "make_brdf_lookup.comp"
+     ]
+   },
+-  "tonemap_pipeline": {
++  "tonemap_neutral_pipeline": {
+     "shaders": [
+-      "tonemap.comp"
++      "tonemap_neutral.comp"
++    ]
++  },
++  "tonemap_passthrough_pipeline": {
++    "shaders": [
++      "tonemap_passthrough.comp"
+     ]
+   },
+   "mv_from_depth_pipeline": {
+diff --git a/shaders/resolve.comp.hlsl b/shaders/resolve.comp.hlsl
+index ee5a248..2879294 100644
+--- a/shaders/resolve.comp.hlsl
++++ b/shaders/resolve.comp.hlsl
+@@ -266,8 +266,10 @@ void main(uint3 global_id: SV_DispatchThreadID)
+ 
+         albedo = albedo_idx > 0 ? ((TEXTURE2DG(albedo_idx, uv, dfdx, dfdy)).rgb * diffuse_factor) : diffuse_factor;
+ 
+-        float3 tex_normal = normal_idx > 0 ? TEXTURE2DG(normal_idx, uv, dfdx, dfdy).rgb * 2 - 1 : float3(0, 0, 1);
+-        nrm = (normal_idx > 0 ? normalize(tex_normal.r * tangent.xyz + tex_normal.g * bitangent + tex_normal.b * normal) : normal) * (is_front_face ? 1.0F : -1.0F);
++        float2 nxy = normal_idx > 0 ? TEXTURE2DG(normal_idx, uv, dfdx, dfdy).xy * 2 - 1 : float2(0, 0);
++        float3 tex_nrm = float3(nxy, sqrt(saturate(1.0 - dot(nxy, nxy))));
++
++        nrm = (normal_idx > 0 ? normalize(tex_nrm.r * tangent.xyz + tex_nrm.g * bitangent + tex_nrm.b * normal) : normal) * (is_front_face ? 1.0F : -1.0F);
+ 
+         uint material_bits = uint(materials[material_id].material_bits);
+         if (GET_BIT(material_bits, kMatGlossBit) == 1)
+diff --git a/shaders/shaders.cfg b/shaders/shaders.cfg
+index 6e0b800..393e866 100644
+--- a/shaders/shaders.cfg
++++ b/shaders/shaders.cfg
+@@ -27,11 +27,13 @@ gpass.frag.hlsl -o gpass_mesh_masked.frag -d FOR_MESH_PIPELINE ENABLE_ALPHA_TEST
+ resolve.comp.hlsl -o resolve_vert.comp -fo NTC -i ${NTC_SDK_ROOT}/include -d
+ resolve.comp.hlsl -o resolve_mesh.comp -fo NTC -i ${NTC_SDK_ROOT}/include -d FOR_MESH_PIPELINE
+ 
++tonemap.comp.hlsl -o tonemap_neutral.comp     -d TONEMAP_NEUTRAL
++tonemap.comp.hlsl -o tonemap_passthrough.comp -d TONEMAP_PASSTHROUGH
++
+ frustum.frag.hlsl
+ frustum.vert.hlsl
+ 
+ fxaa.comp.hlsl
+-tonemap.comp.hlsl
+ mv_from_depth.comp.hlsl
+ 
+ hizb_spd.comp.hlsl
+diff --git a/shaders/tonemap.comp.hlsl b/shaders/tonemap.comp.hlsl
+index f02bce3..35d88ad 100644
+--- a/shaders/tonemap.comp.hlsl
++++ b/shaders/tonemap.comp.hlsl
+@@ -22,5 +22,12 @@ void main(uint3 global_id: SV_DispatchThreadID)
+     }
+ 
+     float3 color  = i_hdr_color[pixel].xyz;
++
++#if   defined(TONEMAP_NEUTRAL)
+     o_color[pixel] = from_linear(float4(tonemap(color), 1.0F));
++#elif defined(TONEMAP_PASSTHROUGH)
++    o_color[pixel] = float4(color, 1.0F);
++#else
++#error "Undecisive type, huh?"
++#endif
+ }
+diff --git a/vendors/sdl_image b/vendors/sdl_image
+--- a/vendors/sdl_image
++++ b/vendors/sdl_image
+@@ -1 +1 @@
+-Subproject commit 63bdd24fc858d22b440b0bec2822f65bcb95d333
++Subproject commit 63bdd24fc858d22b440b0bec2822f65bcb95d333-dirty

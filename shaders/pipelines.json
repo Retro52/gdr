@@ -183,9 +183,14 @@
       "make_brdf_lookup.comp"
     ]
   },
-  "tonemap_pipeline": {
+  "tonemap_neutral_pipeline": {
     "shaders": [
-      "tonemap.comp"
+      "tonemap_neutral.comp"
+    ]
+  },
+  "tonemap_passthrough_pipeline": {
+    "shaders": [
+      "tonemap_passthrough.comp"
     ]
   },
   "mv_from_depth_pipeline": {

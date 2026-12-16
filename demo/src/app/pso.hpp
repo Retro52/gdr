@@ -15,8 +15,10 @@ namespace app
         frustum_debug_face = "frustum_debug_face"_crc32,
 
         fxaa_pipeline          = "fxaa_pipeline"_crc32,
-        tonemap_pipeline       = "tonemap_pipeline"_crc32,
         mv_from_depth_pipeline = "mv_from_depth_pipeline"_crc32,
+
+        tonemap_neutral_pipeline     = "tonemap_neutral_pipeline"_crc32,
+        tonemap_passthrough_pipeline = "tonemap_passthrough_pipeline"_crc32,
 
         mesh_resolve_pipeline = "mesh_resolve_pipeline"_crc32,
         vert_resolve_pipeline = "vert_resolve_pipeline"_crc32,
